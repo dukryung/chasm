@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -15,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dukryung/chasm/server/internal/ai"
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
+	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
@@ -28,6 +31,8 @@ type app struct {
 	c     *http.Client
 	store *storepkg.Store
 	data  string
+	fb    *feedback.Service
+	ai    *ai.Fake
 }
 
 func newApp(t *testing.T) *app {
@@ -43,9 +48,16 @@ func newApp(t *testing.T) *app {
 	}
 	st := &storepkg.Store{DB: conn}
 	data := t.TempDir()
-	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data}).Handler())
+	fake := &ai.Fake{Fn: func(ai.Request) (any, error) { return nil, errors.New("AI 응답이 정해지지 않았습니다") }}
+	fb := &feedback.Service{DB: conn, Store: st, AI: fake, DataDir: data}
+	if err := fb.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fb.Close)
+	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data,
+		Feedback: fb}).Handler())
 	t.Cleanup(ts.Close)
-	ap := &app{t: t, ts: ts, c: client(), store: st, data: data}
+	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, ai: fake}
 	if code := ap.do("POST", "/api/login", map[string]string{"password": "correct horse"}, nil); code != 200 {
 		t.Fatalf("login %d", code)
 	}

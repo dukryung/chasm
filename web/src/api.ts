@@ -73,6 +73,80 @@ export type Preview = {
 
 type Created = { id: number; existing_entry_id: number };
 
+// ---- feedback ----
+
+export type Stage = "A" | "B";
+
+export type Point = { point: string; source_quote?: string; my_quote?: string; verified?: boolean };
+
+export type ResultA = {
+  author_intent: string;
+  author_quotes: string[];
+  reading: { match: "close" | "partial" | "different"; missed: Point[]; added: Point[] };
+  purpose: {
+    fit: "fit" | "partial" | "misfit";
+    valid: boolean;
+    reasoning: string;
+    problem: string;
+    suggestion: string;
+  };
+  next_focus: string;
+};
+
+export type ResultB = {
+  summary: string;
+  claims: { claim: string; my_quote: string; evidence: string[]; hidden_premises: string[] }[];
+  gaps: Point[];
+  drift: { point: string; my_quote: string; earlier_field: Field; earlier_quote: string }[];
+  past_conflicts: {
+    entry_id: number;
+    earlier_quote: string;
+    my_quote: string;
+    question: string;
+    title?: string;
+    date?: string;
+  }[];
+  practice: { text: string; pattern: string };
+};
+
+export type Finding = {
+  id: number;
+  pattern: string;
+  pattern_name: string;
+  field: Field;
+  quote_user: string;
+  quote_source: string;
+  source_verified: boolean | null;
+  explanation: string;
+  question: string;
+  suggestion: string;
+  confidence: number;
+  status: "proposed" | "accepted" | "rejected";
+};
+
+export type Feedback<R> = {
+  id: number;
+  stage: Stage;
+  status: "running" | "done" | "failed";
+  error?: string;
+  model?: string;
+  effort?: string;
+  created_at: string;
+  finished_at?: string;
+  duration_ms?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  result?: R;
+  findings: Finding[];
+  texts: Partial<Record<Field, string>>;
+};
+
+export type FeedbackState = {
+  a: Feedback<ResultA> | null;
+  b: Feedback<ResultB> | null;
+  suggestion: { category: string; reason: string; is_new: boolean } | null;
+};
+
 export const api = {
   health: () => request<{ ok: boolean; password_set: boolean }>("GET", "/api/health"),
   me: () => request<{ user_id: number }>("GET", "/api/me"),
@@ -109,4 +183,10 @@ export const api = {
     request<Text>("PUT", `/api/entries/${id}/texts/${field}`, { body }, keepalive),
   versions: (id: number, field: Field) =>
     request<Text[]>("GET", `/api/entries/${id}/texts/${field}/versions`),
+
+  feedback: (id: number) => request<FeedbackState>("GET", `/api/entries/${id}/feedback`),
+  requestFeedback: (id: number, stage: Stage) =>
+    request<{ id: number }>("POST", `/api/entries/${id}/feedback`, { stage }),
+  dismissSuggestion: (id: number) =>
+    request<{ ok: true }>("DELETE", `/api/entries/${id}/suggestion`),
 };

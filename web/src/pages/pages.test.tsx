@@ -122,10 +122,64 @@ const entry: Entry = {
   texts: {},
 };
 
-test("writing autosaves and opens ③ after ① and ②", async () => {
+const noFeedback = { a: null, b: null, suggestion: null };
+const feedbackA = {
+  a: {
+    id: 1,
+    stage: "A",
+    status: "done",
+    created_at: "2026-12-16T00:00:00Z",
+    model: "claude-opus-5-5",
+    effort: "high",
+    duration_ms: 61000,
+    texts: { intent: "늦은 인하는 실패라는 주장", purpose: "금리 경로 판단" },
+    result: {
+      author_intent: "인하 시점의 시차를 묻는다.",
+      author_quotes: ["이 글은 그 시차를 묻는다"],
+      reading: {
+        match: "partial",
+        missed: [],
+        added: [{ point: "판단을 덧붙임", my_quote: "실패" }],
+      },
+      purpose: {
+        fit: "partial",
+        valid: true,
+        reasoning: "타당한 목적",
+        problem: "",
+        suggestion: "",
+      },
+      next_focus: "어떤 실수를 더 피하려는가?",
+    },
+    findings: [
+      {
+        id: 3,
+        pattern: "confirmation",
+        pattern_name: "확증 편향",
+        field: "intent",
+        quote_user: "실패라는 주장",
+        quote_source: "",
+        source_verified: null,
+        explanation: "결론을 먼저 정했어요.",
+        question: "반대 근거는?",
+        suggestion: "",
+        confidence: 0.7,
+        status: "proposed",
+      },
+    ],
+  },
+  b: null,
+  suggestion: null,
+};
+
+test("①② autosave, feedback A opens ③", async () => {
   const fetch = mockFetch({
     "GET /api/entries/7": { status: 200, body: entry },
     "GET /api/categories": { status: 200, body: [] },
+    "GET /api/entries/7/feedback": [
+      { status: 200, body: noFeedback },
+      { status: 200, body: feedbackA },
+    ],
+    "POST /api/entries/7/feedback": { status: 202, body: { id: 1 } },
     "PUT /api/entries/7/texts/intent": {
       status: 200,
       body: { field: "intent", body: "x", version: 1, updated_at: "2026-12-16T00:00:00Z" },
@@ -139,11 +193,12 @@ test("writing autosaves and opens ③ after ① and ②", async () => {
   const user = userEvent.setup();
 
   expect(await screen.findByText("둘째 문단입니다.")).toBeInTheDocument();
-  expect(screen.queryByLabelText("③ 나의 생각")).not.toBeInTheDocument();
+  const ask = await screen.findByRole("button", { name: "피드백 A 받기" });
+  expect(ask).toBeDisabled();
 
   await user.type(screen.getByLabelText("① 화자가 말하려는 것"), "늦은 인하는 실패라는 주장");
   await user.type(screen.getByLabelText("② 이 글에서 얻고 싶은 것"), "금리 경로 판단");
-  expect(screen.getByLabelText("③ 나의 생각")).toBeInTheDocument();
+  expect(screen.queryByLabelText("③ 나의 생각")).not.toBeInTheDocument();
 
   await waitFor(() => expect(screen.getByText("자동 저장됨")).toBeInTheDocument(), {
     timeout: 3000,
@@ -152,4 +207,40 @@ test("writing autosaves and opens ③ after ① and ②", async () => {
     String(p).startsWith("/api/entries/7/texts/intent"),
   );
   expect(JSON.parse(String(saved.at(-1)![1]?.body))).toEqual({ body: "늦은 인하는 실패라는 주장" });
+
+  await user.click(screen.getByRole("button", { name: "피드백 A 받기" }));
+  expect(await screen.findByText("인하 시점의 시차를 묻는다.")).toBeInTheDocument();
+  expect(screen.getByText("확증 편향")).toBeInTheDocument();
+  expect(screen.getByLabelText("③ 나의 생각")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "피드백 B 받기" })).toBeDisabled();
+  const posted = fetch.mock.calls.find(
+    ([p, i]) => p === "/api/entries/7/feedback" && i?.method === "POST",
+  );
+  expect(JSON.parse(String(posted![1]?.body))).toEqual({ stage: "A" });
+});
+
+test("applying the AI category suggestion creates the category", async () => {
+  const fetch = mockFetch({
+    "GET /api/entries/7": { status: 200, body: { ...entry, category_id: null, category: null } },
+    "GET /api/categories": { status: 200, body: [] },
+    "GET /api/entries/7/feedback": [
+      {
+        status: 200,
+        body: {
+          ...noFeedback,
+          suggestion: { category: "경제", reason: "금리 이야기", is_new: true },
+        },
+      },
+      { status: 200, body: noFeedback },
+    ],
+    "POST /api/categories": { status: 201, body: { id: 4, name: "경제", entries: 0 } },
+    "PATCH /api/entries/7": { status: 200, body: { ok: true } },
+  });
+  at("/entries/7", <Route path="/entries/:id" element={<EntryPage />} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "적용" }));
+  await waitFor(() => expect(screen.queryByText("금리 이야기")).not.toBeInTheDocument());
+  const patch = fetch.mock.calls.find(([, i]) => i?.method === "PATCH");
+  expect(JSON.parse(String(patch![1]?.body))).toEqual({ category_id: 4 });
+  expect(screen.getByLabelText("카테고리")).toHaveValue("4");
 });

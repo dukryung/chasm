@@ -1,0 +1,354 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/dukryung/chasm/server/internal/ai"
+	"github.com/dukryung/chasm/server/internal/feedback"
+)
+
+type feedbackState struct {
+	A *struct {
+		ID       int64           `json:"id"`
+		Status   string          `json:"status"`
+		Error    string          `json:"error"`
+		Result   json.RawMessage `json:"result"`
+		Findings []struct {
+			Pattern        string `json:"pattern"`
+			QuoteUser      string `json:"quote_user"`
+			QuoteSource    string `json:"quote_source"`
+			SourceVerified *bool  `json:"source_verified"`
+		} `json:"findings"`
+	} `json:"a"`
+	B *struct {
+		Status string          `json:"status"`
+		Result json.RawMessage `json:"result"`
+	} `json:"b"`
+	Suggestion *struct {
+		Category string `json:"category"`
+		IsNew    bool   `json:"is_new"`
+	} `json:"suggestion"`
+}
+
+func (a *app) textEntry() int64 {
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if code := a.do("POST", "/api/entries", map[string]any{"kind": "text", "title": "금리", "text": article}, &out); code != 201 {
+		a.t.Fatalf("create %d", code)
+	}
+	a.fb.Wait() // category suggestion
+	return out.ID
+}
+
+func (a *app) write(id int64, field, body string) {
+	if code := a.do("PUT", fmt.Sprintf("/api/entries/%d/texts/%s", id, field), map[string]string{"body": body}, nil); code != 200 {
+		a.t.Fatalf("save %s: %d", field, code)
+	}
+}
+
+func (a *app) state(id int64) feedbackState {
+	var st feedbackState
+	if code := a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", id), nil, &st); code != 200 {
+		a.t.Fatalf("feedback %d", code)
+	}
+	return st
+}
+
+const (
+	myIntent  = "중앙은행이 무능해서 금리 인하가 늘 늦는다는 비판이다."
+	myPurpose = "연준이 늦었다는 근거를 더 모으려고 읽는다."
+	myThought = "다시 읽으니 글은 기준을 밝히라고 요구한다. 그래도 이번 국면에서는 늦었다고 본다."
+)
+
+// answerA has one finding that quotes the user correctly and one that invents a quote.
+func answerA(req ai.Request) (any, error) {
+	return map[string]any{
+		"author_intent": "인하 시점의 시차를 묻는다.",
+		"author_quotes": []string{"이 글은 그 시차를 묻는다", "원문에 없는 문장입니다"},
+		"reading": map[string]any{"match": "partial",
+			"missed": []any{map[string]any{"point": "반대 시각", "source_quote": "실제 인하는 대부분 경기 둔화가 확인된 뒤에 온다"}},
+			"added":  []any{map[string]any{"point": "판단을 덧붙임", "my_quote": "중앙은행이 무능해서"}}},
+		"purpose": map[string]any{"fit": "partial", "valid": true, "reasoning": "r", "problem": "결론 선행", "suggestion": "s"},
+		"findings": []any{
+			map[string]any{"pattern": "confirmation", "field": "purpose", "my_quote": "근거를 더 모으려고",
+				"source_quote": "물가는 영원히 오른다고 본다", "explanation": "e", "question": "q", "suggestion": "", "confidence": 0.8},
+			map[string]any{"pattern": "overgeneralize", "field": "intent", "my_quote": "사용자가 쓰지 않은 문장",
+				"source_quote": "", "explanation": "e", "question": "q", "suggestion": "", "confidence": 0.6},
+		},
+		"next_focus": "어떤 실수를 더 피하려는가?",
+	}, nil
+}
+
+func answerB(req ai.Request) (any, error) {
+	return map[string]any{
+		"summary": "요약",
+		"claims":  []any{map[string]any{"claim": "늦었다", "my_quote": "이번 국면에서는 늦었다고 본다", "evidence": []string{}, "hidden_premises": []string{"물가가 다시 오르지 않는다"}}},
+		"gaps":    []any{},
+		"drift":   []any{},
+		"past_conflicts": []any{map[string]any{"entry_id": 999, "earlier_quote": "x", "my_quote": "이번 국면에서는",
+			"question": "?"}},
+		"findings": []any{},
+		"practice": map[string]any{"text": "반대 근거를 먼저 적어 보기", "pattern": "confirmation"},
+	}, nil
+}
+
+func fakeCoach(req ai.Request) (any, error) {
+	switch {
+	case strings.Contains(string(req.Schema), "author_intent"):
+		return answerA(req)
+	case strings.Contains(string(req.Schema), "past_conflicts"):
+		return answerB(req)
+	default:
+		return map[string]any{"category": "경제", "is_new": true, "reason": "금리 이야기"}, nil
+	}
+}
+
+func TestFeedbackFlow(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = fakeCoach
+	id := a.textEntry()
+	path := fmt.Sprintf("/api/entries/%d/feedback", id)
+
+	st := a.state(id)
+	if st.Suggestion == nil || st.Suggestion.Category != "경제" || !st.Suggestion.IsNew {
+		t.Fatalf("suggestion: %+v", st.Suggestion)
+	}
+	if code := a.do("POST", path, map[string]string{"stage": "A"}, nil); code != 409 {
+		t.Errorf("A before ①②: %d", code)
+	}
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	if code := a.do("POST", path, map[string]string{"stage": "B"}, nil); code != 409 {
+		t.Errorf("B before A: %d", code)
+	}
+	if code := a.do("POST", path, map[string]string{"stage": "A"}, nil); code != 202 {
+		t.Fatalf("A: %d", code)
+	}
+	a.fb.Wait()
+	st = a.state(id)
+	if st.A == nil || st.A.Status != "done" {
+		t.Fatalf("A: %+v", st.A)
+	}
+	if len(st.A.Findings) != 1 || st.A.Findings[0].Pattern != "confirmation" {
+		t.Fatalf("invented quote kept: %+v", st.A.Findings)
+	}
+	if f := st.A.Findings[0]; f.QuoteSource != "" || f.SourceVerified != nil {
+		t.Errorf("source quote not in the text was kept: %+v", f)
+	}
+	var res struct {
+		AuthorQuotes []string `json:"author_quotes"`
+	}
+	json.Unmarshal(st.A.Result, &res)
+	if len(res.AuthorQuotes) != 1 {
+		t.Errorf("author quotes: %v", res.AuthorQuotes)
+	}
+	var e struct {
+		Status string `json:"status"`
+	}
+	a.do("GET", fmt.Sprintf("/api/entries/%d", id), nil, &e)
+	if e.Status != "a_done" {
+		t.Errorf("entry status %q", e.Status)
+	}
+
+	if code := a.do("POST", path, map[string]string{"stage": "B"}, nil); code != 409 {
+		t.Errorf("B before ③: %d", code)
+	}
+	a.write(id, "reflection", myThought)
+	if code := a.do("POST", path, map[string]string{"stage": "B"}, nil); code != 202 {
+		t.Fatalf("B: %d", code)
+	}
+	a.fb.Wait()
+	st = a.state(id)
+	if st.B == nil || st.B.Status != "done" {
+		t.Fatalf("B: %+v", st.B)
+	}
+	var b struct {
+		PastConflicts []any `json:"past_conflicts"`
+		Claims        []any `json:"claims"`
+	}
+	json.Unmarshal(st.B.Result, &b)
+	if len(b.PastConflicts) != 0 || len(b.Claims) != 1 {
+		t.Errorf("B checks: %+v", b)
+	}
+	// B was told about A.
+	calls := a.ai.Calls()
+	if last := calls[len(calls)-1]; !strings.Contains(last.Prompt, "인하 시점의 시차를 묻는다") {
+		t.Errorf("B prompt lacks A summary")
+	}
+	a.do("GET", fmt.Sprintf("/api/entries/%d", id), nil, &e)
+	if e.Status != "b_done" {
+		t.Errorf("entry status %q", e.Status)
+	}
+
+	// Choosing a category by hand settles the suggestion.
+	var cat struct {
+		ID int64 `json:"id"`
+	}
+	a.do("POST", "/api/categories", map[string]string{"name": "경제"}, &cat)
+	a.do("PATCH", fmt.Sprintf("/api/entries/%d", id), map[string]any{"category_id": cat.ID}, nil)
+	if st := a.state(id); st.Suggestion != nil {
+		t.Errorf("suggestion still shown: %+v", st.Suggestion)
+	}
+}
+
+func TestFeedbackFailureIsRecorded(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = func(req ai.Request) (any, error) { return nil, errors.New("한도 초과") }
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	st := a.state(id)
+	if st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "한도 초과") {
+		t.Fatalf("A: %+v", st.A)
+	}
+	if st.Suggestion != nil {
+		t.Errorf("failed suggestion stored")
+	}
+}
+
+func TestOneFeedbackRunAtATime(t *testing.T) {
+	a := newApp(t)
+	release := make(chan struct{})
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		if strings.Contains(string(req.Schema), "author_intent") {
+			<-release
+		}
+		return fakeCoach(req)
+	}
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	path := fmt.Sprintf("/api/entries/%d/feedback", id)
+	if code := a.do("POST", path, map[string]string{"stage": "A"}, nil); code != 202 {
+		t.Fatalf("first: %d", code)
+	}
+	if code := a.do("POST", path, map[string]string{"stage": "A"}, nil); code != 409 {
+		t.Errorf("second while running: %d", code)
+	}
+	if st := a.state(id); st.A == nil || st.A.Status != "running" {
+		t.Errorf("state while running: %+v", st.A)
+	}
+	close(release)
+	a.fb.Wait()
+}
+
+func TestOtherUsersFeedbackIsInvisible(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = fakeCoach
+	a.store.DB.Exec(`INSERT INTO users(id, password_hash) VALUES (2, 'x')`)
+	a.store.DB.Exec(`INSERT INTO sources(id, user_id, kind, title, text) VALUES (50, 2, 'text', 't', 'x')`)
+	a.store.DB.Exec(`INSERT INTO entries(id, user_id, source_id) VALUES (50, 2, 50)`)
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/entries/50/feedback"}, {"POST", "/api/entries/50/feedback"},
+	} {
+		if code := a.do(c.method, c.path, map[string]string{"stage": "A"}, nil); code != 404 {
+			t.Errorf("%s %s: %d", c.method, c.path, code)
+		}
+	}
+}
+
+func TestRestartMarksRunningFailed(t *testing.T) {
+	a := newApp(t)
+	id := a.textEntry()
+	a.store.DB.Exec(`INSERT INTO feedbacks(entry_id, stage, model, effort, request_json, response_json, status)
+		VALUES (?, 'A', '', '', '{}', '', 'running')`, id)
+	if err := a.fb.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.state(id); st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "다시 시작") {
+		t.Fatalf("%+v", st.A)
+	}
+}
+
+func TestCloseStopsRunningFeedback(t *testing.T) {
+	a := newApp(t)
+	started := make(chan struct{})
+	a.ai.FnCtx = func(ctx context.Context, req ai.Request) (any, error) {
+		if strings.Contains(string(req.Schema), "author_intent") {
+			close(started)
+			<-ctx.Done() // like the CLI: killed when the service stops
+			return nil, ctx.Err()
+		}
+		return fakeCoach(req)
+	}
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "A"}, nil)
+	<-started
+	a.fb.Close()
+	if st := a.state(id); st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "멈춰") {
+		t.Fatalf("%+v", st.A)
+	}
+	if _, err := a.fb.Request(context.Background(), 1, id, "A"); !errors.Is(err, feedback.ErrClosed) {
+		t.Errorf("request after close: %v", err)
+	}
+}
+
+func TestLateSuggestionDoesNotOverrideChosenCategory(t *testing.T) {
+	a := newApp(t)
+	release := make(chan struct{})
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		<-release
+		return fakeCoach(req)
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	a.do("POST", "/api/entries", map[string]any{"kind": "text", "title": "금리", "text": article}, &out)
+	var cat struct {
+		ID int64 `json:"id"`
+	}
+	a.do("POST", "/api/categories", map[string]string{"name": "직접 고름"}, &cat)
+	a.do("PATCH", fmt.Sprintf("/api/entries/%d", out.ID), map[string]any{"category_id": cat.ID}, nil)
+	close(release)
+	a.fb.Wait()
+	var stored sql.NullString
+	a.store.DB.QueryRow(`SELECT suggested_category FROM entries WHERE id = ?`, out.ID).Scan(&stored)
+	if stored.Valid {
+		t.Errorf("late suggestion stored: %q", stored.String)
+	}
+}
+
+func TestPastConflictWithEarlierEntry(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = fakeCoach
+	old := a.textEntry()
+	a.write(old, "reflection", "기대가 고정되기 전에 서두르면 신뢰를 잃는다.")
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	a.write(id, "reflection", myThought)
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		v, err := fakeCoach(req)
+		if m, ok := v.(map[string]any); ok && m["past_conflicts"] != nil {
+			m["past_conflicts"] = []any{map[string]any{"entry_id": old, "earlier_quote": "서두르면 신뢰를 잃는다",
+				"my_quote": "이번 국면에서는 늦었다고 본다", "question": "생각이 바뀐 건가요?"}}
+		}
+		return v, err
+	}
+	path := fmt.Sprintf("/api/entries/%d/feedback", id)
+	a.do("POST", path, map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	a.do("POST", path, map[string]string{"stage": "B"}, nil)
+	a.fb.Wait()
+	var b struct {
+		PastConflicts []struct {
+			EntryID int64  `json:"entry_id"`
+			Title   string `json:"title"`
+		} `json:"past_conflicts"`
+	}
+	json.Unmarshal(a.state(id).B.Result, &b)
+	if len(b.PastConflicts) != 1 || b.PastConflicts[0].EntryID != old || b.PastConflicts[0].Title != "금리" {
+		t.Errorf("%+v", b.PastConflicts)
+	}
+}

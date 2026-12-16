@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -26,9 +27,11 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/dukryung/chasm/server/internal/ai"
 	"github.com/dukryung/chasm/server/internal/api"
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
+	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
@@ -99,7 +102,20 @@ func serve() error {
 		log.Warn("비밀번호가 없습니다. 먼저 `go run ./cmd/chasm set-password` 를 실행하세요")
 	}
 
-	s := &api.Server{Auth: store, Store: &storepkg.Store{DB: store.DB}, Fetcher: &source.Fetcher{},
+	entries := &storepkg.Store{DB: store.DB}
+	// The AI coach runs on the owner's Claude login through the Claude Code CLI.
+	bin := env("CHASM_CLAUDE", "claude")
+	if _, err := exec.LookPath(bin); err != nil {
+		log.Warn("claude 명령을 찾지 못했습니다. 피드백을 받으려면 Claude Code 를 설치하고 로그인하세요", "bin", bin)
+	}
+	fb := &feedback.Service{DB: store.DB, Store: entries, DataDir: dataDir(), Log: log,
+		AI: ai.NewCLI(bin, env("CHASM_AI_MODEL", "opus"), env("CHASM_AI_EFFORT", "high"), 2)}
+	if err := fb.Start(ctx); err != nil {
+		return err
+	}
+	defer fb.Close() // runs before closeDB: running jobs record that they stopped
+
+	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb,
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")
