@@ -4,7 +4,8 @@
 //	chasm set-password   set or change the login password (asks twice, no echo)
 //
 // Settings come from the environment: CHASM_ADDR, CHASM_DB (default data/chasm.db),
-// CHASM_WEB_DIR (default ../web/dist when it exists).
+// CHASM_WEB_DIR (default ../web/dist when it exists), CHASM_HOSTS (comma-separated host names to
+// answer to besides 127.0.0.1, localhost and ::1).
 package main
 
 import (
@@ -94,17 +95,26 @@ func serve() error {
 	}
 
 	s := &api.Server{Auth: store, WebDir: webDir, Log: log}
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(shut)
-	}()
-	log.Info("chasm 시작", "addr", "http://"+addr, "web", webDir)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
+	if h := os.Getenv("CHASM_HOSTS"); h != "" {
+		s.AllowedHosts = strings.Split(h, ",")
 	}
+	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("chasm 시작", "addr", "http://"+addr, "web", webDir)
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	// Let requests in flight finish before the deferred closeDB runs.
+	shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shut); err != nil {
+		log.Warn("요청이 10초 안에 끝나지 않아 연결을 끊습니다", "err", err)
+		srv.Close()
+	}
+	log.Info("chasm 종료")
 	return nil
 }
 

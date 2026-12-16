@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,7 +23,10 @@ type Server struct {
 	Auth   *auth.Store
 	WebDir string // built web app (web/dist); empty = API only
 	Secure bool   // mark cookies Secure (set when served over HTTPS)
-	Log    *slog.Logger
+	// Extra host names the server answers to, besides 127.0.0.1, localhost and ::1 (always allowed).
+	// Checking Host blocks DNS rebinding, where a web page renames itself to 127.0.0.1.
+	AllowedHosts []string
+	Log          *slog.Logger
 
 	limiter loginLimiter
 }
@@ -42,7 +46,27 @@ func (s *Server) Handler() http.Handler {
 	if s.WebDir != "" {
 		mux.Handle("/", spa(s.WebDir))
 	}
-	return s.guardOrigin(mux)
+	return s.guardHost(s.guardOrigin(mux))
+}
+
+func (s *Server) guardHost(next http.Handler) http.Handler {
+	allowed := map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true}
+	for _, h := range s.AllowedHosts {
+		if h = strings.Trim(strings.ToLower(strings.TrimSpace(h)), "[]"); h != "" {
+			allowed[h] = true
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		if !allowed[strings.ToLower(strings.Trim(host, "[]"))] {
+			writeError(w, http.StatusMisdirectedRequest, "허용되지 않은 호스트입니다")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // guardOrigin rejects state-changing requests from other sites (CSRF): they must send JSON and,
@@ -99,10 +123,19 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow(time.Now()) {
+	// Reserve an attempt before checking the password, so parallel requests cannot all slip
+	// past the limit while bcrypt runs; a correct password gives the attempt back.
+	slot, ok := s.limiter.reserve(time.Now())
+	if !ok {
 		writeError(w, http.StatusTooManyRequests, "잠시 뒤에 다시 시도하세요")
 		return
 	}
+	wrongPassword := false
+	defer func() {
+		if !wrongPassword {
+			s.limiter.release(slot)
+		}
+	}()
 	var body struct {
 		Password string `json:"password"`
 	}
@@ -113,7 +146,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	token, expires, err := s.Auth.Login(r.Context(), body.Password)
 	switch {
 	case errors.Is(err, auth.ErrBadPassword):
-		s.limiter.fail(time.Now())
+		wrongPassword = true
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	case errors.Is(err, auth.ErrNoUser):
@@ -174,31 +207,36 @@ func spa(dir string) http.Handler {
 	})
 }
 
-// loginLimiter allows at most 5 wrong passwords per minute (one user, local use).
+// loginLimiter allows at most 5 password attempts that fail per minute (one user, local use).
+// Every attempt holds a slot from before the check; only failed ones keep it.
+// TODO(공개 전): count per client instead of globally, so one attacker cannot lock the owner out.
 type loginLimiter struct {
 	mu    sync.Mutex
-	fails []time.Time
+	seq   int
+	slots map[int]time.Time
 }
 
-func (l *loginLimiter) prune(now time.Time) {
-	keep := l.fails[:0]
-	for _, t := range l.fails {
-		if now.Sub(t) < time.Minute {
-			keep = append(keep, t)
+func (l *loginLimiter) reserve(now time.Time) (int, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.slots == nil {
+		l.slots = map[int]time.Time{}
+	}
+	for id, t := range l.slots {
+		if now.Sub(t) >= time.Minute {
+			delete(l.slots, id)
 		}
 	}
-	l.fails = keep
+	if len(l.slots) >= 5 {
+		return 0, false
+	}
+	l.seq++
+	l.slots[l.seq] = now
+	return l.seq, true
 }
 
-func (l *loginLimiter) allow(now time.Time) bool {
+func (l *loginLimiter) release(id int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.prune(now)
-	return len(l.fails) < 5
-}
-
-func (l *loginLimiter) fail(now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.fails = append(l.fails, now)
+	delete(l.slots, id)
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -192,5 +193,96 @@ func TestSPAFallback(t *testing.T) {
 	}
 	if res := get(t, c, ts.URL+"/api/nope"); res.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown api: %d", res.StatusCode)
+	}
+}
+
+func TestLoginRateLimitParallel(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	store.SetPassword(context.Background(), "correct horse")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wrong := 0
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/login", strings.NewReader(`{"password":"wrong pass"}`))
+			req.Header.Set("Content-Type", "application/json")
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err) // not Fatal: this is not the test goroutine
+				return
+			}
+			res.Body.Close()
+			if res.StatusCode == http.StatusUnauthorized {
+				mu.Lock()
+				wrong++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if wrong > 5 {
+		t.Fatalf("%d parallel wrong passwords were checked, limit is 5", wrong)
+	}
+}
+
+func TestSuccessfulLoginDoesNotUseUpLimit(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	store.SetPassword(context.Background(), "correct horse")
+	for range 8 {
+		if r := post(t, client(), ts.URL+"/api/login", `{"password":"correct horse"}`); r.StatusCode != http.StatusOK {
+			t.Fatalf("login: %d", r.StatusCode)
+		}
+	}
+}
+
+func TestHostGuard(t *testing.T) {
+	ts, _ := newTestServer(t, "")
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/health", nil)
+	req.Host = "evil.example:8080" // DNS rebinding: the page's own name, resolved to 127.0.0.1
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusMisdirectedRequest {
+		t.Fatalf("rebinding host: %d", res.StatusCode)
+	}
+	req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/health", nil)
+	req.Host = "[::1]:8080"
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("[::1]: %d", res.StatusCode)
+	}
+}
+
+func TestBadRequestDoesNotUseUpLimit(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	store.SetPassword(context.Background(), "correct horse")
+	for range 8 {
+		post(t, client(), ts.URL+"/api/login", `not json`)
+	}
+	if r := post(t, client(), ts.URL+"/api/login", `{"password":"correct horse"}`); r.StatusCode != http.StatusOK {
+		t.Fatalf("login after malformed requests: %d", r.StatusCode)
+	}
+}
+
+func TestExtraHosts(t *testing.T) {
+	conn, _ := db.Open(context.Background(), ":memory:")
+	defer conn.Close()
+	h := (&Server{Auth: &auth.Store{DB: conn}, AllowedHosts: []string{" Chasm.Example ", ""}}).Handler()
+	for host, want := range map[string]int{"chasm.example": 200, "127.0.0.1:8080": 200, "": http.StatusMisdirectedRequest} {
+		req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("host %q: %d, want %d", host, rec.Code, want)
+		}
 	}
 }

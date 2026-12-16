@@ -161,6 +161,10 @@ practices(id, user_id, pattern_id, text, status[active|done], created_at)       
 - 생각 기록은 민감 정보다. 저장은 내 PC/서버, 외부로 나가는 것은 Claude API 호출뿐
 - API 키는 환경 변수 또는 `ant auth login`. 저장소에 넣지 않는다 (하네스 deny·guard 가 비밀값 파일을 막음)
 - 공개 전에: 비밀번호 해시, CSRF, 사용자별 데이터 분리 테스트, 내보내기·삭제
+  - 소유권: `entries.source_id`·`category_id`, `findings`·`practices.pattern_id` 가 같은 사용자 것인지 —
+    새 마이그레이션의 복합 FK `(id, user_id)` 또는 핸들러 검사 + 테스트 (M0 리뷰 지적)
+  - 로그인 시도 제한을 전역이 아니라 접속자별로, 쿠키 `Secure`(HTTPS), `CHASM_HOSTS` 에 공개 도메인
+  - 서버와 `set-password` 를 동시에 처음 실행하면 마이그레이션이 겹칠 수 있음 (데이터 손실 없음)
 
 ### 화면 디자인
 - 시안: https://claude.ai/artifact/4VHDUB3HPJLkjBujbq9A6U (화면 7개: 시작 · 라이브러리 · 새 글 · ①② 작성 · 피드백 A·③ · 피드백 B·지적 검토 · 사고 패턴)
