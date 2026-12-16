@@ -1,4 +1,4 @@
-# chasm 기획서 (초안 v0.2 · 2026-12-16)
+# chasm 기획서 (초안 v0.3 · 2026-12-16)
 
 > 글을 읽고 쓴 나의 해석·목적·생각을 AI 가 짚어 주고, 그 지적이 쌓여 **나의 무의식적인 사고 습관**을
 > 드러내고 고쳐 가는 웹앱. 이름: chasm — 글의 의도와 나의 해석 사이, 지금의 사고와 더 나은 추론 사이의 틈.
@@ -54,7 +54,9 @@
 - 피드백 A·B (단계별 2회), 인용 검증
 - 지적 검토(맞다/아니다 + 반론), 사고 패턴 사전
 - 목록: 카테고리·패턴·기간으로 거르기. 글 하나의 상세 보기
-- 계정: 혼자 쓰지만 처음부터 사용자 테이블과 로그인(세션 쿠키). 모든 데이터는 `user_id` 로 분리
+- 계정: 혼자 쓰지만 처음부터 사용자 테이블과 로그인(세션 쿠키). 모든 데이터는 `user_id` 로 분리.
+  처음에는 **비밀번호 하나**로 로그인한다 (사용자 1명, 비밀번호는 `chasm set-password` 명령으로 정해 해시로 저장).
+  공개할 때 이메일·가입을 붙인다
 
 ### 2단계
 - **가로지르는 분석**: 카테고리별·전체 패턴 빈도 추세, 재발·개선, 과거 글과 모순되는 주장 찾기
@@ -107,7 +109,7 @@ chasm/
   web/      React + TypeScript (Vite)
   docs/
 ```
-- 운영: Go 바이너리 하나가 API 와 빌드된 web 을 함께 서빙. 처음에는 개인 PC 또는 개인 서버 한 대.
+- 운영: Go 바이너리 하나가 API 와 빌드된 web 을 함께 서빙. 처음에는 **내 PC 로컬에서만** (`127.0.0.1` 에만 연다).
 - DB: **SQLite**(순수 Go 드라이버, 파일 하나, 백업 쉬움). 공개할 때 Postgres 로 옮길 수 있게 SQL 마이그레이션으로 관리.
 - 라우터·마이그레이션 등 세부 라이브러리는 M0 에서 정한다.
 
@@ -141,7 +143,8 @@ chasm/
 
 ### 데이터 모델 (초안)
 ```
-users(id, email, password_hash, created_at)
+users(id, email NULL, password_hash, created_at)            -- 처음엔 1명, email 없음
+sessions(id, user_id, token_hash, expires_at, created_at)
 categories(id, user_id, name)
 sources(id, user_id, kind[url|text|pdf], url, title, text, file_path, pages, sha256, fetched_at)
 entries(id, user_id, source_id, category_id, status[draft|a_done|b_done], created_at, updated_at)
@@ -158,6 +161,14 @@ practices(id, user_id, pattern_id, text, status[active|done], created_at)       
 - 생각 기록은 민감 정보다. 저장은 내 PC/서버, 외부로 나가는 것은 Claude API 호출뿐
 - API 키는 환경 변수 또는 `ant auth login`. 저장소에 넣지 않는다 (하네스 deny·guard 가 비밀값 파일을 막음)
 - 공개 전에: 비밀번호 해시, CSRF, 사용자별 데이터 분리 테스트, 내보내기·삭제
+
+### 화면 디자인
+- 시안: https://claude.ai/artifact/4VHDUB3HPJLkjBujbq9A6U (화면 7개: 시작 · 라이브러리 · 새 글 · ①② 작성 · 피드백 A·③ · 피드백 B·지적 검토 · 사고 패턴)
+- 다크 테마: 바탕 `#0a0a0a`, 카드 `#111`, 경계선 `#262626`, 글자 `#ededed`/보조 `#8f8f8f`, 주요 버튼은 밝은 바탕
+- 글꼴: Geist(본문) · Geist Mono(라벨·숫자) · Noto Sans KR(한글)
+- 색은 상태에만: 재발 주황, 개선 초록, 추적 파랑. 원문 인용은 회색 블록
+- 로고: 무한대(∞) 곡선 위를 파랑→보라→분홍 빛줄기가 도는 애니메이션. 시작 화면에서는 선이 그려진 뒤 두 가닥이 돈다
+- 움직임: 화면 진입 시 블록이 차례로 떠오름, 버튼·카드 호버 전환. `prefers-reduced-motion` 이면 모두 끈다
 
 ## 7. 마일스톤
 
@@ -178,8 +189,9 @@ practices(id, user_id, pattern_id, text, status[active|done], created_at)       
 | 2026-12-16 | 스택: Go 백엔드 + React |
 | 2026-12-16 | 카테고리: 직접 + AI 추천 |
 | 2026-12-16 | 말투: 선호 없음 → 근거 중심 코치형 + 질문, 선택 기능 없음 |
+| 2026-12-16 | ①② 수정: 피드백 A 뒤에도 고칠 수 있고 원본은 버전으로 남김 |
+| 2026-12-16 | 디자인: 다크 테마 + 무한대 로고 애니메이션 (6장 「화면 디자인」) |
+| 2026-12-16 | 배포: 우선 내 PC 로컬만. 로그인: 비밀번호 하나 |
 
 ## 9. 열린 질문 (다음에 정할 것)
-1. 피드백 A 를 본 뒤 ①②를 고칠 수 있게 할까? (제안: 고칠 수 있되 원본은 버전으로 남김)
-2. 화면 디자인 방향 (다음 단계에서 화면 흐름 시안)
-3. 배포: 내 PC 에서만 / 개인 서버(어디?)
+1. 공개 시점의 배포 위치와 가입 방식
