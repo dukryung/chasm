@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개발 세션 현황</title>
+<style>
+:root {
+  --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7280; --line: #e5e7eb; --code: #f3f4f6;
+  --done: #16a34a; --active: #2563eb; --wait: #d97706; --fail: #ea580c; --error: #dc2626;
+  --warn: #7c3aed; --skip: #9ca3af; --todo: #d1d5db;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1115; --card: #181b22; --text: #e5e7eb; --muted: #9ca3af; --line: #2a2f3a; --code: #222632; --todo: #3a404c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, "Apple SD Gothic Neo", "Segoe UI", sans-serif; }
+header { padding: 12px 16px 0; border-bottom: 1px solid var(--line); }
+.top { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; }
+h1 { font-size: 18px; margin: 0; }
+.sub { color: var(--muted); font-size: 12px; }
+.tabs { display: flex; gap: 4px; margin-top: 10px; }
+.tab { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 6px 12px; cursor: pointer; font-weight: 600; }
+.tab.on { color: var(--text); border-bottom-color: var(--active); }
+main { padding: 16px; max-width: 1240px; margin: 0 auto; }
+.counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.count { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.count b { display: block; font-size: 22px; }
+.count.alert { border-color: var(--error); }
+.count.alert b { color: var(--error); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 4px 0 12px; color: var(--muted); font-size: 12px; }
+.bar select, .bar input[type=search] { font: inherit; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.bar input[type=search] { min-width: 180px; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+
+.card { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--skip); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.s-needs_human, .s-error { border-left-color: var(--error) !important; }
+.s-waiting { border-left-color: var(--wait) !important; }
+.s-fixing { border-left-color: var(--fail) !important; }
+.s-working, .s-started { border-left-color: var(--active) !important; }
+.s-stale { border-left-color: var(--warn) !important; }
+.s-done, .s-idle { border-left-color: var(--done) !important; }
+.head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.badge { font-weight: 600; white-space: nowrap; }
+.task { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.src { display: inline-block; font-size: 10px; font-weight: 600; border-radius: 4px; padding: 0 5px; margin-right: 6px; vertical-align: 1px; background: var(--code); color: var(--muted); }
+.src.mr { background: var(--done); color: #fff; }
+.src.commit { background: var(--active); color: #fff; }
+.mrsum { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.chip { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; text-decoration: none; color: var(--text); white-space: nowrap; }
+.chip.merged { border-color: var(--done); color: var(--done); }
+.chip.opened { border-color: var(--active); color: var(--active); }
+.chip.closed { color: var(--muted); }
+.chip.cifail { border-color: var(--error); color: var(--error); }
+
+/* flow of stage nodes */
+.flow { display: flex; align-items: flex-start; overflow-x: auto; padding: 12px 2px 4px; }
+.step { display: flex; align-items: flex-start; flex: 0 0 auto; }
+.link { width: 22px; height: 2px; background: var(--todo); margin-top: 17px; flex: 0 0 auto; }
+.link.on { background: var(--done); }
+.n { display: flex; flex-direction: column; align-items: center; width: 86px; cursor: pointer; background: none; border: 0; color: inherit; font: inherit; padding: 0; }
+.dot { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; font-weight: 700; color: #fff; border: 2px solid transparent; }
+.n .lbl { margin-top: 4px; font-size: 12px; font-weight: 600; }
+.n .txt { font-size: 11px; color: var(--muted); text-align: center; max-width: 86px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n.sel .dot { outline: 3px solid var(--line); outline-offset: 2px; }
+.flow.mini { padding: 6px 0 0; }
+.flow.mini .n { width: 52px; }
+.flow.mini .dot { width: 20px; height: 20px; font-size: 10px; }
+.flow.mini .link { width: 10px; margin-top: 10px; }
+.flow.mini .lbl { font-size: 10px; font-weight: 500; margin-top: 2px; }
+.flow.mini .txt { display: none; }
+.st-done .dot { background: var(--done); }
+.st-active .dot { background: var(--active); animation: pulse 1.4s ease-in-out infinite; }
+.st-wait .dot { background: var(--wait); animation: pulse 1.4s ease-in-out infinite; }
+.st-fail .dot { background: var(--fail); }
+.st-error .dot { background: var(--error); }
+.st-warn .dot { background: var(--warn); }
+.st-blocked .dot { background: var(--card); border-color: var(--error); color: var(--error); }
+.st-skip .dot { background: var(--card); border: 2px dashed var(--skip); color: var(--skip); }
+.st-todo .dot { background: var(--card); border-color: var(--todo); color: var(--todo); }
+@keyframes pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+
+.panel { margin-top: 6px; background: var(--code); border-radius: 8px; padding: 8px 10px; font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel a { color: var(--active); }
+.foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; font-size: 12px; }
+.foot code { background: var(--code); padding: 2px 6px; border-radius: 4px; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; }
+button.b { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+button.b:disabled { opacity: .4; cursor: default; }
+.more { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; font-size: 12px; display: none; }
+.open .more { display: block; }
+.ev { display: grid; grid-template-columns: 52px 120px 1fr; gap: 8px; padding: 1px 0; }
+.ev span:last-child { overflow-wrap: anywhere; color: var(--muted); }
+
+/* request history */
+.req { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--skip); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.req .row1 { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.req .when { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.req .title { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.req .row2 { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; }
+/* briefing */
+.bsum { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; font-size: 15px; line-height: 1.7; }
+.bsum b { font-size: 17px; }
+.bsum .muted { color: var(--muted); font-size: 13px; }
+.bsec { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--skip); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.bsec h3 { margin: 0 0 6px; font-size: 14px; }
+.bsec.problem { border-left-color: var(--error); }
+.bsec.waiting { border-left-color: var(--active); }
+.bsec.uncommitted { border-left-color: var(--wait); }
+.bsec.done { border-left-color: var(--done); }
+.bsec.harness { border-left-color: var(--warn); }
+.bproj { margin: 8px 0 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.bitem { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 4px 0; border-top: 1px dashed var(--line); }
+.bitem:first-of-type { border-top: 0; }
+.bitem .t { overflow-wrap: anywhere; }
+.bitem .m { color: var(--muted); font-size: 12px; white-space: nowrap; text-align: right; }
+.bitem .chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; }
+.bnone { color: var(--muted); font-size: 13px; }
+.pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin: 14px 0; font-size: 12px; color: var(--muted); }
+.empty { color: var(--muted); padding: 40px 0; text-align: center; }
+@media (max-width: 600px) { .ev { grid-template-columns: 46px 1fr; } .ev span:nth-child(2) { display: none; } .n { width: 70px; } .link { width: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1>개발 세션 현황</h1><span class="sub" id="status">불러오는 중…</span></div>
+  <div class="tabs">
+    <button class="tab" data-tab="brief">브리핑</button>
+    <button class="tab" data-tab="live">진행 중 세션</button>
+    <button class="tab" data-tab="history">전체 요청 기록</button>
+  </div>
+</header>
+<main>
+  <section id="brief" hidden>
+    <div class="bar">
+      <label>기간 <select id="bRange"><option value="today">오늘</option><option value="yesterday">어제</option><option value="7d">최근 7일</option></select></label>
+      <label>프로젝트 <select id="bProject"><option value="">전체</option></select></label>
+      <button class="b" id="bCopy">텍스트로 복사</button>
+    </div>
+    <div id="bBody"></div>
+  </section>
+  <section id="live">
+    <div class="counts" id="counts"></div>
+    <div class="bar">
+      <label>프로젝트 <select id="project"><option value="">전체</option></select></label>
+      <label><input type="checkbox" id="showEnded"> 끝난 세션도 보기</label>
+      <span class="legend">
+        <span><i style="background:var(--done)"></i>완료</span><span><i style="background:var(--active)"></i>진행</span>
+        <span><i style="background:var(--wait)"></i>대기</span><span><i style="background:var(--fail)"></i>실패·수정 중</span>
+        <span><i style="background:var(--error)"></i>사람 필요</span><span><i style="background:var(--warn)"></i>고위험 리뷰</span>
+        <span><i style="border:1px dashed var(--skip)"></i>건너뜀</span>
+      </span>
+    </div>
+    <div id="list"></div>
+  </section>
+  <section id="history" hidden>
+    <div class="bar">
+      <label>프로젝트 <select id="hProject"><option value="">전체</option></select></label>
+      <label>보기 <select id="hKind"><option value="code">코드 작업만</option><option value="all">전체 (질문 포함)</option></select></label>
+      <label>상태 <select id="hStatus"><option value="">전체</option><option value="problem">🔴 문제</option><option value="open">🔵 진행·병합 대기</option><option value="merged">✅ 병합됨</option><option value="done">🟢 완료(MR 없음)</option></select></label>
+      <input type="search" id="hQ" placeholder="작업·요청·브랜치·MR·세션 ID 검색">
+      <span id="hTotal"></span>
+    </div>
+    <div id="hList"></div>
+    <div class="pager" id="hPager"></div>
+  </section>
+</main>
+<script>
+const STATES = {
+  needs_human: ["🔴", "사람 필요"], error: ["🔴", "오류로 멈춤"], waiting: ["🟡", "사람 대기"],
+  fixing: ["🟠", "검사 실패 · 고치는 중"], stale: ["🟣", "응답 없음(30분+)"], working: ["🔵", "작업 중"],
+  started: ["🔵", "시작"], done: ["🟢", "완료"], idle: ["🟢", "완료 · 대기"], ended: ["⚪", "종료"],
+};
+const NODE_STATUS = new Set(["done", "active", "wait", "fail", "error", "warn", "blocked", "skip", "todo"]);
+const ICON = { done: "✓", active: "…", wait: "!", fail: "✕", error: "✕", warn: "!", blocked: "✋", skip: "–", todo: "" };
+const opened = new Set();
+const selected = {}; // card id -> node key
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https:\/\/[^\s"'<>]+$/.test(u || "") ? u : "";
+const dur = sec => sec < 60 ? `${sec}초` : sec < 3600 ? `${Math.floor(sec/60)}분` : `${Math.floor(sec/3600)}시간 ${Math.floor(sec%3600/60)}분`;
+const hhmm = ts => new Date(ts).toLocaleTimeString("ko-KR", {hour: "2-digit", minute: "2-digit"});
+const mmddhhmm = ts => { const d = new Date(ts); return `${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")} ${hhmm(ts)}`; };
+const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const stateOf = s => Object.hasOwn(STATES, s) ? s : "unknown";
+const SRC = { mr: "MR", commit: "커밋", answer: "답변", files: "수정 중", prompt: "요청", now: "진행", qa: "대화" };
+// The title is what was done (MR title, commits, Claude's summary); the prompt stays in the 요청 node.
+const titleHtml = x => `<span class="src ${esc(x.title_src)}" title="제목 출처">${esc(SRC[x.title_src] || "")}</span>${esc(x.title || x.task || "(요청 전)")}`;
+
+let tab = pref("tab", "brief");
+let showEnded = pref("showEnded", "0") === "1";
+let project = pref("project", "");
+const h = { page: 1, project: pref("hProject", ""), kind: pref("hKind", "code"), status: pref("hStatus", ""), q: "" };
+let last = null, hist = null;
+
+// ---- shared pieces --------------------------------------------------------------------------
+function flowHtml(id, nodes, mini) {
+  return `<div class="flow ${mini ? "mini" : ""}">` + nodes.map((n, i, arr) => {
+    const st = NODE_STATUS.has(n.status) ? n.status : "todo";
+    const sel = selected[id] === n.key ? "sel" : "";
+    const link = i ? `<div class="link ${["done","warn","skip","blocked"].includes(arr[i-1].status) && st !== "todo" ? "on" : ""}"></div>` : "";
+    return `<div class="step">${link}<button class="n st-${st} ${sel}" data-c="${esc(id)}" data-k="${esc(n.key)}" title="${esc(n.label)}: ${esc(n.text)}">
+      <span class="dot">${ICON[st]}</span><span class="lbl">${esc(n.label)}</span><span class="txt">${esc(n.text)}</span></button></div>`;
+  }).join("") + `</div>`;
+}
+function panelHtml(id, nodes) {
+  const n = nodes.find(x => x.key === selected[id]);
+  if (!n) return "";
+  let body = esc(n.detail || n.text || "(기록 없음)");
+  if (safeUrl(n.link)) body += `\n<a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${esc(n.link)}</a>`;
+  return `<div class="panel"><b>${esc(n.label)}</b>\n${body}</div>`;
+}
+function mrChip(m) {
+  const cls = m.ci === "failed" && m.state === "opened" ? "cifail" : (m.state || "");
+  const label = { merged: "✓ 병합", opened: m.ci === "failed" ? "✕ CI 실패" : m.ci === "success" ? "병합 가능" : "열림", closed: "닫힘" }[m.state] || "";
+  const inner = `${esc(m.label)}${label ? " " + label : ""}`;
+  return safeUrl(m.url) ? `<a class="chip ${cls}" href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>` : `<span class="chip ${cls}">${inner}</span>`;
+}
+function fillProjects(sel, projects, value) {
+  const want = ["", ...projects].join("|");
+  if (sel.dataset.v !== want) {
+    sel.innerHTML = `<option value="">전체</option>` + projects.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+    sel.dataset.v = want;
+  }
+  sel.value = projects.includes(value) ? value : "";
+}
+
+// ---- live sessions --------------------------------------------------------------------------
+function renderLive(data) {
+  if (!data) return;
+  const projects = [...new Set(data.sessions.map(s => s.project).filter(Boolean))].sort();
+  fillProjects(document.getElementById("project"), projects, project);
+  const all = data.sessions.filter(s => !project || s.project === project);
+  const n = st => all.filter(s => st.includes(s.state)).length;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const doneToday = all.filter(s => ["done", "idle", "ended"].includes(s.state) && s.last * 1000 >= today).length;
+  const cifail = all.reduce((a, s) => a + (s.mrs ? s.mrs.failed : 0), 0);
+  const cards = [["🔴 사람 필요", n(["needs_human", "error"]) + cifail, true], ["🟡 대기", n(["waiting"]), true],
+    ["🟠 고치는 중", n(["fixing"]), false], ["🔵 작업 중", n(["working", "started", "stale"]), false], ["🟢 오늘 완료", doneToday, false]];
+  document.getElementById("counts").innerHTML = cards.map(([l, v, a]) => `<div class="count ${a && v ? "alert" : ""}"><b>${v}</b>${l}</div>`).join("");
+
+  const list = all.filter(s => showEnded || s.state !== "ended");
+  if (!list.length) {
+    document.getElementById("list").innerHTML = `<div class="empty">표시할 세션이 없습니다. 하네스를 설치한 프로젝트에서 claude 를 실행하면 여기에 나타납니다.</div>`;
+    return;
+  }
+  document.getElementById("list").innerHTML = list.map(s => {
+    const state = stateOf(s.state);
+    const [icon, label] = STATES[state] || ["⚪", "알 수 없음"];
+    const id = "s:" + s.session;
+    const m = s.mrs || {total: 0, items: []};
+    const after = s.after ? ` · 이후 질문·답변 ${s.after}건` : "";
+    const mrsum = m.total ? `<div class="mrsum">이 세션 작업 ${s.work_requests}건 · MR ${m.total}개 (병합 ${m.merged}${m.open ? ` · 열림 ${m.open}` : ""}${m.failed ? ` · CI 실패 ${m.failed}` : ""})${after} ${m.items.map(mrChip).join("")}</div>`
+                          : ((s.work_requests || after) ? `<div class="mrsum">이 세션 작업 ${s.work_requests}건${after}</div>` : "");
+    const tl = s.timeline.slice().reverse().map(e => `<div class="ev"><span>${hhmm(e.ts)}</span><span>${esc(e.event)}</span><span>${esc(e.state)}${e.detail ? " · " + esc(e.detail.split("\n")[0]) : ""}</span></div>`).join("");
+    return `<div class="card s-${state} ${opened.has(id) ? "open" : ""}">
+      <div class="head"><span class="badge">${icon} ${label}</span><span class="task">${titleHtml(s)}</span>
+        <span class="meta">${esc(s.project)} · ${esc(s.branch)} · ${dur(s.age)}째</span></div>
+      ${mrsum}
+      ${flowHtml(id, s.nodes, false)}
+      ${panelHtml(id, s.nodes)}
+      <div class="foot"><code>claude --resume ${esc(s.session)}</code>
+        <button class="b" data-copy="claude --resume ${esc(s.session)}">복사</button>
+        <button class="b" data-more="${esc(id)}">${opened.has(id) ? "기록 접기" : "전체 기록"}</button>
+        <button class="b" data-hist-session="${esc(s.session)}">이 세션의 요청 기록</button></div>
+      <div class="more">${tl}</div>
+    </div>`;
+  }).join("");
+}
+
+// ---- request history ------------------------------------------------------------------------
+function renderHistory(d) {
+  if (!d) return;
+  fillProjects(document.getElementById("hProject"), d.projects, h.project);
+  document.getElementById("hTotal").textContent = `${d.total}건`;
+  if (!d.items.length) {
+    document.getElementById("hList").innerHTML = `<div class="empty">조건에 맞는 요청이 없습니다.</div>`;
+  } else {
+    document.getElementById("hList").innerHTML = d.items.map(r => {
+      const state = stateOf(r.state);
+      const [icon, label] = STATES[state] || ["⚪", "알 수 없음"];
+      const id = "r:" + r.id;
+      return `<div class="req s-${state}">
+        <div class="row1"><span class="when">${mmddhhmm(r.ts)}</span><span class="title">${titleHtml(r)}</span>
+          <span class="meta">${icon} ${label} · ${esc(r.project)} · ${esc(r.branch)} · ${dur(r.duration)}</span></div>
+        <div class="row2">${flowHtml(id, r.nodes, true)}<span>${r.mr_items.map(mrChip).join(" ")}</span></div>
+        ${panelHtml(id, r.nodes)}
+        <div class="foot"><code>claude --resume ${esc(r.session)}</code><button class="b" data-copy="claude --resume ${esc(r.session)}">복사</button></div>
+      </div>`;
+    }).join("");
+  }
+  const p = d.page, ps = d.pages;
+  const nums = [...new Set([1, p - 2, p - 1, p, p + 1, p + 2, ps])].filter(x => x >= 1 && x <= ps).sort((a, b) => a - b);
+  let html = `<button class="b" data-page="${p - 1}" ${p <= 1 ? "disabled" : ""}>‹ 이전</button>`;
+  let prev = 0;
+  for (const x of nums) { if (x - prev > 1) html += `<span>…</span>`; html += `<button class="b" data-page="${x}" ${x === p ? "disabled" : ""}>${x}</button>`; prev = x; }
+  html += `<button class="b" data-page="${p + 1}" ${p >= ps ? "disabled" : ""}>다음 ›</button><span>${p} / ${ps} 쪽 · ${d.size}개씩</span>`;
+  document.getElementById("hPager").innerHTML = html;
+}
+
+// ---- briefing -------------------------------------------------------------------------------
+const b = { range: pref("bRange", "today"), project: pref("bProject", "") };
+let brief = null;
+const SECTIONS = [
+  ["problem", "🔴 확인 필요", "사람이 봐야 하는 것 (검사 실패·CI 실패·오류)"],
+  ["waiting", "🔵 진행 중 · 병합 대기", ""],
+  ["uncommitted", "⚠️ 커밋 안 한 작업", "파일만 고치고 끝난 요청: 잊지 않게"],
+  ["done", "✅ 완료", "병합된 MR, MR 없이 커밋한 작업"],
+];
+function bItem(x) {
+  const when = x.end ? mmddhhmm(new Date(x.end * 1000).toISOString()) : "";
+  return `<div class="bitem"><span class="t">${titleHtml(x)}</span><span class="m">${esc(x.note)} · ${esc(x.branch)} · ${when}</span>
+    ${x.mrs.length ? `<span class="chips">${x.mrs.map(mrChip).join("")}</span>` : ""}</div>`;
+}
+function byProject(items) {
+  const groups = {};
+  for (const x of items) (groups[x.project] ||= []).push(x);
+  return Object.entries(groups).map(([p, xs]) => `<div class="bproj">${esc(p)}</div>${xs.map(bItem).join("")}`).join("");
+}
+function renderBrief(d) {
+  if (!d) return;
+  fillProjects(document.getElementById("bProject"), d.projects, b.project);
+  const s = d.stats;
+  const parts = [`작업 <b>${s.work}</b>건`, `MR <b>${s.mrs}</b>개 (병합 ${s.merged} · 대기 ${s.opened})`, `커밋 ${s.commits}`];
+  if (s.fixed) parts.push(`검사 실패 후 자동 수정 ${s.fixed}`);
+  parts.push(s.needs ? `<span style="color:var(--error)">확인 필요 ${s.needs}</span>` : "확인 필요 0");
+  let html = `<div class="bsum">${esc(d.label)} ${parts.join(" · ")}<div class="muted">질문·답변 ${s.questions}건 · 하네스 차단 ${s.blocked}회${d.project ? " · " + esc(d.project) : ""}</div></div>`;
+  for (const [k, title, sub] of SECTIONS) {
+    const items = d.sections[k];
+    if (!items.length && k !== "done") continue;
+    html += `<div class="bsec ${k}"><h3>${title} <span class="meta">${items.length}건${sub ? " · " + sub : ""}</span></h3>${items.length ? byProject(items) : `<div class="bnone">없음</div>`}</div>`;
+  }
+  const bl = Object.entries(d.blocks).map(([k, v]) => `${k} ${v}`).join(" · ");
+  html += `<div class="bsec harness"><h3>🛡 하네스 활동</h3><div class="bnone">차단 ${s.blocked}회${bl ? " (" + esc(bl) + ")" : ""} · 검사 실패 후 Claude 가 스스로 고친 작업 ${s.fixed}건</div></div>`;
+  document.getElementById("bBody").innerHTML = html;
+}
+function briefText(d) {
+  const s = d.stats, L = [];
+  L.push(`[개발 브리핑] ${d.label}${d.project ? " · " + d.project : ""}`);
+  L.push(`작업 ${s.work}건 · MR ${s.mrs}개 (병합 ${s.merged} · 대기 ${s.opened}) · 커밋 ${s.commits}${s.fixed ? ` · 자동 수정 ${s.fixed}` : ""} · 확인 필요 ${s.needs}`);
+  for (const [k, title] of SECTIONS) {
+    const items = d.sections[k];
+    if (!items.length) continue;
+    L.push("", title);
+    for (const x of items) {
+      const mrs = x.mrs.map(m => m.label + (m.state === "merged" ? " 병합" : m.state === "opened" ? " 대기" : "")).join(", ");
+      L.push(`- [${x.project}] ${x.title}${mrs ? " (" + mrs + ")" : ""} — ${x.note}`);
+    }
+  }
+  L.push("", `하네스: 차단 ${s.blocked}회 · 질문·답변 ${s.questions}건`);
+  return L.join("\n");
+}
+async function loadBrief() {
+  const qs = new URLSearchParams({range: b.range, project: b.project});
+  try { brief = await (await fetch("/api/briefing?" + qs, {cache: "no-store"})).json(); renderBrief(brief); }
+  catch (e) { document.getElementById("status").textContent = "대시보드 서버에 연결할 수 없습니다"; }
+}
+document.getElementById("bRange").value = b.range;
+document.getElementById("bRange").onchange = e => { b.range = e.target.value; save("bRange", b.range); loadBrief(); };
+document.getElementById("bProject").onchange = e => { b.project = e.target.value; save("bProject", b.project); loadBrief(); };
+document.getElementById("bCopy").onclick = e => {
+  if (!brief) return;
+  navigator.clipboard?.writeText(briefText(brief)).then(() => { e.target.textContent = "복사됨"; setTimeout(() => e.target.textContent = "텍스트로 복사", 1200); });
+};
+
+// ---- events ---------------------------------------------------------------------------------
+function setTab(t) {
+  tab = t; save("tab", t);
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  for (const id of ["brief", "live", "history"]) document.getElementById(id).hidden = t !== id;
+  load();
+}
+document.querySelectorAll(".tab").forEach(b => b.onclick = () => setTab(b.dataset.tab));
+document.getElementById("showEnded").checked = showEnded;
+document.getElementById("showEnded").onchange = e => { showEnded = e.target.checked; save("showEnded", showEnded ? "1" : "0"); renderLive(last); };
+document.getElementById("project").onchange = e => { project = e.target.value; save("project", project); renderLive(last); };
+document.getElementById("hKind").value = h.kind;
+document.getElementById("hStatus").value = h.status;
+for (const [elId, key] of [["hProject", "project"], ["hKind", "kind"], ["hStatus", "status"]]) {
+  document.getElementById(elId).onchange = e => { h[key] = e.target.value; h.page = 1; save(elId, h[key]); loadHistory(); };
+}
+let qTimer;
+document.getElementById("hQ").oninput = e => { clearTimeout(qTimer); qTimer = setTimeout(() => { h.q = e.target.value.trim(); h.page = 1; loadHistory(); }, 300); };
+
+document.addEventListener("click", e => {
+  const copy = e.target.closest("button[data-copy]");
+  if (copy) {
+    navigator.clipboard?.writeText(copy.dataset.copy).then(() => { copy.textContent = "복사됨"; setTimeout(() => copy.textContent = "복사", 1200); });
+    return;
+  }
+  const pg = e.target.closest("button[data-page]");
+  if (pg && !pg.disabled) { h.page = +pg.dataset.page; loadHistory(); window.scrollTo(0, 0); return; }
+  const hs = e.target.closest("button[data-hist-session]");
+  if (hs) { h.q = hs.dataset.histSession; document.getElementById("hQ").value = h.q; h.kind = "all"; document.getElementById("hKind").value = "all"; h.page = 1; setTab("history"); return; }
+  const more = e.target.closest("button[data-more]");
+  if (more) { const id = more.dataset.more; opened.has(id) ? opened.delete(id) : opened.add(id); renderLive(last); return; }
+  const nd = e.target.closest("button.n");
+  if (nd) { const id = nd.dataset.c; selected[id] = selected[id] === nd.dataset.k ? null : nd.dataset.k; tab === "live" ? renderLive(last) : renderHistory(hist); }
+});
+
+function setStatus(d) {
+  document.getElementById("status").textContent =
+    `${new Date().toLocaleTimeString("ko-KR")} 갱신 · 텔레그램 ${d.telegram ? "켜짐" : "꺼짐"} · GitLab CI ${d.gitlab ? "연결됨" : "꺼짐 (harness/gitlab.env 없음)"}`;
+}
+async function loadLive() {
+  try { last = await (await fetch("/api/sessions", {cache: "no-store"})).json(); setStatus(last); renderLive(last); }
+  catch (e) { document.getElementById("status").textContent = "대시보드 서버에 연결할 수 없습니다"; }
+}
+async function loadHistory() {
+  const qs = new URLSearchParams({page: h.page, project: h.project, kind: h.kind, status: h.status, q: h.q});
+  try { hist = await (await fetch("/api/requests?" + qs, {cache: "no-store"})).json(); renderHistory(hist); }
+  catch (e) { document.getElementById("status").textContent = "대시보드 서버에 연결할 수 없습니다"; }
+}
+function load() { loadLive(); if (tab === "history") loadHistory(); if (tab === "brief") loadBrief(); }
+// #brief, #live, #history open that tab directly (e.g. http://127.0.0.1:7777/#brief)
+const TABS = ["brief", "live", "history"];
+const fromHash = location.hash.slice(1);
+setTab(TABS.includes(fromHash) ? fromHash : (TABS.includes(tab) ? tab : "brief"));
+setInterval(() => tab === "live" ? loadLive() : tab === "history" ? loadHistory() : (loadLive(), loadBrief()), 5000);
+</script>
+</body>
+</html>
