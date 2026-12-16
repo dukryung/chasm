@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dukryung/chasm/server/internal/ai"
+	"github.com/dukryung/chasm/server/internal/feedback"
 )
 
 type feedbackState struct {
@@ -250,5 +253,82 @@ func TestOtherUsersFeedbackIsInvisible(t *testing.T) {
 		if code := a.do(c.method, c.path, map[string]string{"stage": "A"}, nil); code != 404 {
 			t.Errorf("%s %s: %d", c.method, c.path, code)
 		}
+	}
+}
+
+func TestRestartMarksRunningFailed(t *testing.T) {
+	a := newApp(t)
+	id := a.textEntry()
+	a.store.DB.Exec(`INSERT INTO feedbacks(entry_id, stage, model, effort, request_json, response_json, status)
+		VALUES (?, 'A', '', '', '{}', '', 'running')`, id)
+	if err := a.fb.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.state(id); st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "다시 시작") {
+		t.Fatalf("%+v", st.A)
+	}
+}
+
+func TestCloseStopsRunningFeedback(t *testing.T) {
+	a := newApp(t)
+	release := make(chan struct{})
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		if strings.Contains(string(req.Schema), "author_intent") {
+			<-release
+			return nil, errors.New("canceled")
+		}
+		return fakeCoach(req)
+	}
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "A"}, nil)
+	done := make(chan struct{})
+	go func() { a.fb.Close(); close(done) }()
+	for {
+		if _, err := a.fb.Request(context.Background(), 1, id, "A"); errors.Is(err, feedback.ErrClosed) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // Close cancels right after closing
+	close(release)
+	<-done
+	if st := a.state(id); st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "멈춰") {
+		t.Fatalf("%+v", st.A)
+	}
+}
+
+func TestPastConflictWithEarlierEntry(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = fakeCoach
+	old := a.textEntry()
+	a.write(old, "reflection", "기대가 고정되기 전에 서두르면 신뢰를 잃는다.")
+	id := a.textEntry()
+	a.write(id, "intent", myIntent)
+	a.write(id, "purpose", myPurpose)
+	a.write(id, "reflection", myThought)
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		v, err := fakeCoach(req)
+		if m, ok := v.(map[string]any); ok && m["past_conflicts"] != nil {
+			m["past_conflicts"] = []any{map[string]any{"entry_id": old, "earlier_quote": "서두르면 신뢰를 잃는다",
+				"my_quote": "이번 국면에서는 늦었다고 본다", "question": "생각이 바뀐 건가요?"}}
+		}
+		return v, err
+	}
+	path := fmt.Sprintf("/api/entries/%d/feedback", id)
+	a.do("POST", path, map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	a.do("POST", path, map[string]string{"stage": "B"}, nil)
+	a.fb.Wait()
+	var b struct {
+		PastConflicts []struct {
+			EntryID int64  `json:"entry_id"`
+			Title   string `json:"title"`
+		} `json:"past_conflicts"`
+	}
+	json.Unmarshal(a.state(id).B.Result, &b)
+	if len(b.PastConflicts) != 1 || b.PastConflicts[0].EntryID != old || b.PastConflicts[0].Title != "금리" {
+		t.Errorf("%+v", b.PastConflicts)
 	}
 }

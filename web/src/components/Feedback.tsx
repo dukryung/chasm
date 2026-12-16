@@ -21,41 +21,57 @@ const POLL_MS = 3000;
 export function useFeedback(entryId: number, waitSuggestion: boolean) {
   const [state, setState] = useState<FeedbackState | null>(null);
   const [error, setError] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const polls = useRef(0);
+  // Each effect run owns one polling chain; reload() restarts it. A chain whose run has ended
+  // (unmount, another entry, StrictMode's second mount) neither sets state nor polls again.
+  const chain = useRef<{ alive: boolean; timer?: ReturnType<typeof setTimeout> }>({
+    alive: false,
+  });
 
-  const load = useCallback(async () => {
-    clearTimeout(timer.current);
-    try {
-      const s = await api.feedback(entryId);
-      setState(s);
-      setError("");
-      const running = s.a?.status === "running" || s.b?.status === "running";
-      const waiting = waitSuggestion && !s.suggestion && polls.current < 10;
-      if (running || waiting) {
-        polls.current += running ? 0 : 1;
-        timer.current = setTimeout(load, POLL_MS);
+  const start = useCallback(() => {
+    chain.current.alive = false;
+    clearTimeout(chain.current.timer);
+    const me: { alive: boolean; timer?: ReturnType<typeof setTimeout> } = { alive: true };
+    chain.current = me;
+    let polls = 0;
+    const load = async (): Promise<void> => {
+      try {
+        const s = await api.feedback(entryId);
+        if (!me.alive) return;
+        setState(s);
+        setError("");
+        const running = s.a?.status === "running" || s.b?.status === "running";
+        const waiting = waitSuggestion && !s.suggestion && polls < 10;
+        if (running || waiting) {
+          if (!running) polls++;
+          me.timer = setTimeout(load, POLL_MS);
+        }
+      } catch (e) {
+        if (!me.alive) return;
+        setError(e instanceof ApiError ? e.message : "피드백을 불러오지 못했습니다");
+        me.timer = setTimeout(load, POLL_MS * 3);
       }
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : "피드백을 불러오지 못했습니다");
-      timer.current = setTimeout(load, POLL_MS * 3);
-    }
+    };
+    return load();
   }, [entryId, waitSuggestion]);
 
   useEffect(() => {
-    void load();
-    return () => clearTimeout(timer.current);
-  }, [load]);
+    void start();
+    const current = chain;
+    return () => {
+      current.current.alive = false;
+      clearTimeout(current.current.timer);
+    };
+  }, [start]);
 
   const request = useCallback(
     async (stage: Stage) => {
       await api.requestFeedback(entryId, stage);
-      await load();
+      await start();
     },
-    [entryId, load],
+    [entryId, start],
   );
 
-  return { state, error, reload: load, request };
+  return { state, error, reload: start, request };
 }
 
 const FIELD_LABEL: Record<Field, string> = { intent: "①", purpose: "②", reflection: "③" };

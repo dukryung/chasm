@@ -37,7 +37,7 @@ func TestCLIStructuredOutput(t *testing.T) {
 		t.Errorf("result: %+v %s", res, res.Output)
 	}
 	args, _ := os.ReadFile(argsFile)
-	for _, want := range []string{"--json-schema", "--setting-sources", "--no-session-persistence", "Read", "본문", "source.pdf"} {
+	for _, want := range []string{"--json-schema", "--setting-sources", "--no-session-persistence", "Read(./source.pdf)", "dontAsk", "본문", "source.pdf"} {
 		if !strings.Contains(string(args), want) {
 			t.Errorf("missing %q in:\n%s", want, args)
 		}

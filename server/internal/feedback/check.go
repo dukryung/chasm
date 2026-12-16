@@ -67,7 +67,8 @@ func checkA(a *ResultA, texts map[string]string, src sourceText) int {
 	missed := []Point{}
 	for _, p := range a.Reading.Missed {
 		p.Verified = src.verify(p.SourceQuote)
-		if p.Verified != nil && !*p.Verified {
+		// A missed point needs its source quote, unless the source cannot be checked (PDF).
+		if (p.Verified != nil && !*p.Verified) || (src.checkable && p.SourceQuote == "") {
 			dropped++
 			continue
 		}

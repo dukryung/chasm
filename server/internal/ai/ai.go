@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -137,14 +138,21 @@ func (c *CLI) Run(ctx context.Context, req Request) (*Result, error) {
 		if err := os.WriteFile(filepath.Join(dir, "source.pdf"), data, 0o600); err != nil {
 			return nil, err
 		}
-		args = append(args, "--tools", "Read", "--allowedTools", "Read")
+		// Read only that file: an unscoped Read would reach any path on this machine, and the
+		// article is untrusted text (prompt injection). dontAsk refuses everything not allowed.
+		args = append(args, "--tools", "Read", "--allowedTools", "Read(./source.pdf)")
 	} else {
 		args = append(args, "--tools", "")
 	}
+	args = append(args, "--permission-mode", "dontAsk")
 
 	cmd := exec.CommandContext(ctx, or(c.Bin, "claude"), args...)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(req.Prompt)
+	// On timeout or shutdown stop claude and whatever it started, and do not wait on pipes forever.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
@@ -167,10 +175,11 @@ func (c *CLI) Run(ctx context.Context, req Request) (*Result, error) {
 		return nil, ErrRefused
 	}
 	if out.IsError || out.Subtype != "success" {
-		return nil, fmt.Errorf("AI 호출 실패 (%s): %s", out.Subtype, clip(out.Result, 300))
+		// The result text may quote the user's writing: keep it out of errors (and so out of logs).
+		return nil, fmt.Errorf("AI 호출 실패 (%s)", out.Subtype)
 	}
 	if len(out.StructuredOutput) == 0 || string(out.StructuredOutput) == "null" {
-		return nil, fmt.Errorf("AI 가 정해진 형식으로 답하지 않았습니다: %s", clip(out.Result, 200))
+		return nil, errors.New("AI 가 정해진 형식으로 답하지 않았습니다")
 	}
 	res := &Result{Output: out.StructuredOutput, Model: model, Effort: effort,
 		InputTokens:  out.Usage.InputTokens + out.Usage.CacheCreationTokens,

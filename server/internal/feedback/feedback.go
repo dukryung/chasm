@@ -22,6 +22,7 @@ import (
 var (
 	ErrNotReady = errors.New("아직 피드백을 받을 수 없습니다")
 	ErrRunning  = errors.New("이미 피드백을 만드는 중입니다")
+	ErrClosed   = errors.New("서버가 멈추는 중입니다")
 )
 
 const timeFormat = "2006-01-02T15:04:05Z"
@@ -33,7 +34,8 @@ type Service struct {
 	DataDir string
 	Log     *slog.Logger
 
-	mu     sync.Mutex
+	mu     sync.Mutex // guards closed, wg.Add and the one-run-at-a-time check
+	closed bool
 	wg     sync.WaitGroup
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -52,6 +54,9 @@ func (s *Service) Wait() { s.wg.Wait() }
 
 // Close stops running jobs and waits for them to record the stop.
 func (s *Service) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -96,7 +101,7 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 		if texts["reflection"] == "" {
 			return 0, fmt.Errorf("%w: ③ 나의 생각을 먼저 써 주세요", ErrNotReady)
 		}
-		a, err := s.latest(ctx, entryID, "A", true)
+		a, err := s.latest(ctx, uid, entryID, "A", true)
 		if err != nil {
 			return 0, err
 		}
@@ -109,9 +114,13 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 	// One run per entry and stage at a time.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return 0, ErrClosed
+	}
 	var running int
-	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM feedbacks WHERE entry_id = ? AND stage = ? AND status = 'running'`,
-		entryID, stage).Scan(&running); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM feedbacks f JOIN entries e ON e.id = f.entry_id
+		WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = ? AND f.status = 'running'`,
+		entryID, uid, stage).Scan(&running); err != nil {
 		return 0, err
 	}
 	if running > 0 {
@@ -323,15 +332,16 @@ func (s *Service) Get(ctx context.Context, uid, entryID int64) (*State, error) {
 	}
 	var st State
 	var err error
-	if st.A, err = s.latest(ctx, entryID, "A", false); err != nil {
+	if st.A, err = s.latest(ctx, uid, entryID, "A", false); err != nil {
 		return nil, err
 	}
-	if st.B, err = s.latest(ctx, entryID, "B", false); err != nil {
+	if st.B, err = s.latest(ctx, uid, entryID, "B", false); err != nil {
 		return nil, err
 	}
 	var cat, reason sql.NullString
-	if err := s.DB.QueryRowContext(ctx, `SELECT suggested_category, suggested_reason FROM entries WHERE id = ? AND user_id = ?`,
-		entryID, uid).Scan(&cat, &reason); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT suggested_category, suggested_reason FROM entries
+		WHERE id = ? AND user_id = ? AND category_id IS NULL`,
+		entryID, uid).Scan(&cat, &reason); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if cat.Valid && cat.String != "" {
@@ -344,17 +354,18 @@ func (s *Service) Get(ctx context.Context, uid, entryID int64) (*State, error) {
 
 // latest returns the newest feedback of a stage (only finished ones if doneOnly), or nil.
 // Callers have checked that the entry belongs to the user.
-func (s *Service) latest(ctx context.Context, entryID int64, stage string, doneOnly bool) (*Feedback, error) {
-	q := `SELECT id, stage, status, COALESCE(error, ''), model, effort, created_at, COALESCE(finished_at, ''),
-		COALESCE(duration_ms, 0), COALESCE(cost_usd, 0), input_tokens, output_tokens, response_json, COALESCE(texts_json, '{}')
-		FROM feedbacks WHERE entry_id = ? AND stage = ?`
+func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, doneOnly bool) (*Feedback, error) {
+	q := `SELECT f.id, f.stage, f.status, COALESCE(f.error, ''), f.model, f.effort, f.created_at, COALESCE(f.finished_at, ''),
+		COALESCE(f.duration_ms, 0), COALESCE(f.cost_usd, 0), f.input_tokens, f.output_tokens, f.response_json,
+		COALESCE(f.texts_json, '{}')
+		FROM feedbacks f JOIN entries e ON e.id = f.entry_id WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = ?`
 	if doneOnly {
-		q += ` AND status = 'done'`
+		q += ` AND f.status = 'done'`
 	}
-	q += ` ORDER BY id DESC LIMIT 1`
+	q += ` ORDER BY f.id DESC LIMIT 1`
 	var f Feedback
 	var result, texts string
-	err := s.DB.QueryRowContext(ctx, q, entryID, stage).Scan(&f.ID, &f.Stage, &f.Status, &f.Error, &f.Model, &f.Effort,
+	err := s.DB.QueryRowContext(ctx, q, entryID, uid, stage).Scan(&f.ID, &f.Stage, &f.Status, &f.Error, &f.Model, &f.Effort,
 		&f.CreatedAt, &f.FinishedAt, &f.DurationMS, &f.CostUSD, &f.InputTokens, &f.OutputTokens, &result, &texts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -370,7 +381,8 @@ func (s *Service) latest(ctx context.Context, entryID int64, stage string, doneO
 	rows, err := s.DB.QueryContext(ctx, `SELECT f.id, p.key, p.name, COALESCE(f.field, ''), f.quote_user,
 		COALESCE(f.quote_source, ''), f.source_verified, f.explanation, COALESCE(f.question, ''), COALESCE(f.suggestion, ''),
 		COALESCE(f.confidence, 0), f.status
-		FROM findings f JOIN patterns p ON p.id = f.pattern_id WHERE f.feedback_id = ? ORDER BY f.id`, f.ID)
+		FROM findings f JOIN patterns p ON p.id = f.pattern_id JOIN entries e ON e.id = f.entry_id
+		WHERE f.feedback_id = ? AND e.user_id = ? ORDER BY f.id`, f.ID, uid)
 	if err != nil {
 		return nil, err
 	}
@@ -482,6 +494,11 @@ func summarizeA(raw json.RawMessage) string {
 // SuggestCategory asks for a category in the background and stores it on the entry. Failures
 // are only logged: the suggestion is a convenience.
 func (s *Service) SuggestCategory(uid, entryID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -516,7 +533,9 @@ func (s *Service) SuggestCategory(uid, entryID int64) {
 		if r := []rune(name); len(r) > 40 {
 			name = string(r[:40])
 		}
-		if _, err := s.DB.Exec(`UPDATE entries SET suggested_category = ?, suggested_reason = ? WHERE id = ? AND user_id = ?`,
+		// A category chosen meanwhile wins over a late suggestion.
+		if _, err := s.DB.Exec(`UPDATE entries SET suggested_category = ?, suggested_reason = ?
+			WHERE id = ? AND user_id = ? AND category_id IS NULL`,
 			name, c.Reason, entryID, uid); err != nil {
 			s.logWarn("카테고리 추천을 저장하지 못했습니다", "entry", entryID, "err", err)
 		}

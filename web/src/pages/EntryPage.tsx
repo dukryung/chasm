@@ -100,7 +100,7 @@ function Editor({
     setAsking(true);
     setAskError("");
     try {
-      fields.forEach((f) => f.flush());
+      await Promise.all(fields.map((f) => f.flush()));
       await feedback.request(stage);
     } catch (e) {
       setAskError(e instanceof ApiError ? e.message : "요청하지 못했습니다");
