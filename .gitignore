@@ -1,3 +1,14 @@
 .claude/settings.local.json
 .DS_Store
 __pycache__/
+
+# server
+server/data/
+*.db
+*.db-shm
+*.db-wal
+
+# web
+web/node_modules/
+web/dist/
+*.tsbuildinfo

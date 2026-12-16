@@ -1,0 +1,163 @@
+// Command chasm runs the chasm server.
+//
+//	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
+//	chasm set-password   set or change the login password (asks twice, no echo)
+//
+// Settings come from the environment: CHASM_ADDR, CHASM_DB (default data/chasm.db),
+// CHASM_WEB_DIR (default ../web/dist when it exists), CHASM_HOSTS (comma-separated host names to
+// answer to besides 127.0.0.1, localhost and ::1).
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/term"
+
+	"github.com/dukryung/chasm/server/internal/api"
+	"github.com/dukryung/chasm/server/internal/auth"
+	"github.com/dukryung/chasm/server/internal/db"
+)
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	var err error
+	switch cmd {
+	case "serve":
+		err = serve()
+	case "set-password":
+		err = setPassword()
+	default:
+		err = fmt.Errorf("알 수 없는 명령 %q (serve | set-password)", cmd)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "chasm:", err)
+		os.Exit(1)
+	}
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func openDB(ctx context.Context) (*auth.Store, func(), error) {
+	path := env("CHASM_DB", filepath.Join("data", "chasm.db"))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, nil, err
+	}
+	conn, err := db.Open(ctx, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &auth.Store{DB: conn}, func() { conn.Close() }, nil
+}
+
+func serve() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+
+	store, closeDB, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+
+	addr := env("CHASM_ADDR", "127.0.0.1:8080")
+	if host, _, err := net.SplitHostPort(addr); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		log.Warn("로컬이 아닌 주소에서 엽니다. 공개 전 점검(PLAN 6장 보안)을 마쳤는지 확인하세요", "addr", addr)
+	}
+	webDir := env("CHASM_WEB_DIR", "")
+	if webDir == "" {
+		if st, err := os.Stat(filepath.Join("..", "web", "dist")); err == nil && st.IsDir() {
+			webDir = filepath.Join("..", "web", "dist")
+		}
+	}
+	if has, err := store.HasUser(ctx); err == nil && !has {
+		log.Warn("비밀번호가 없습니다. 먼저 `go run ./cmd/chasm set-password` 를 실행하세요")
+	}
+
+	s := &api.Server{Auth: store, WebDir: webDir, Log: log}
+	if h := os.Getenv("CHASM_HOSTS"); h != "" {
+		s.AllowedHosts = strings.Split(h, ",")
+	}
+	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("chasm 시작", "addr", "http://"+addr, "web", webDir)
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	// Let requests in flight finish before the deferred closeDB runs.
+	shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shut); err != nil {
+		log.Warn("요청이 10초 안에 끝나지 않아 연결을 끊습니다", "err", err)
+		srv.Close()
+	}
+	log.Info("chasm 종료")
+	return nil
+}
+
+func setPassword() error {
+	ctx := context.Background()
+	store, closeDB, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+
+	first, err := readSecret("새 비밀번호 (8자 이상): ")
+	if err != nil {
+		return err
+	}
+	again, err := readSecret("한 번 더: ")
+	if err != nil {
+		return err
+	}
+	if first != again {
+		return errors.New("두 비밀번호가 다릅니다")
+	}
+	if err := store.SetPassword(ctx, first); err != nil {
+		return err
+	}
+	fmt.Println("비밀번호를 정했습니다. 기존 로그인은 모두 끝났습니다.")
+	return nil
+}
+
+var stdin = bufio.NewReader(os.Stdin)
+
+// readSecret reads without echo on a terminal, or a plain line from a pipe.
+func readSecret(prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		return string(b), err
+	}
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
