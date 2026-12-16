@@ -27,6 +27,9 @@ cd server && go run ./cmd/chasm serve        # ../web/dist 를 함께 서빙
 | `CHASM_DATA` | `data` | DB 와 올린 PDF(`files/`)를 두는 폴더 (`server/` 기준) |
 | `CHASM_DB` | `$CHASM_DATA/chasm.db` | SQLite 파일 |
 | `CHASM_WEB_DIR` | `../web/dist` (있으면) | 빌드된 웹 |
+| `CHASM_CLAUDE` | `claude` | 피드백에 쓰는 Claude Code CLI. 서버를 띄우는 사용자가 로그인돼 있어야 함 |
+| `CHASM_AI_MODEL` | `opus` | 피드백 모델 (`claude --model` 값) |
+| `CHASM_AI_EFFORT` | `high` | 피드백 effort (low·medium·high·xhigh·max) |
 | `CHASM_HOSTS` | (없음) | 로컬 주소 외에 더 응답할 호스트 이름, 쉼표로 구분. 로컬(127.0.0.1·localhost·::1)은 늘 허용 (DNS rebinding 방어) |
 
 ## 검사

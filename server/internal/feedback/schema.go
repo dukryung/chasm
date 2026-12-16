@@ -1,0 +1,197 @@
+package feedback
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Output shapes. Every field is required in the schema (structured output); "none" is an empty
+// string or array. Quotes are copied verbatim from the text so the server can check them.
+
+type Finding struct {
+	Pattern     string  `json:"pattern"`
+	Field       string  `json:"field"` // intent | purpose | reflection
+	MyQuote     string  `json:"my_quote"`
+	SourceQuote string  `json:"source_quote"`
+	Explanation string  `json:"explanation"`
+	Question    string  `json:"question"`
+	Suggestion  string  `json:"suggestion"`
+	Confidence  float64 `json:"confidence"`
+	// Filled by the server.
+	SourceVerified *bool `json:"source_verified,omitempty"`
+}
+
+type Point struct {
+	Point       string `json:"point"`
+	SourceQuote string `json:"source_quote,omitempty"`
+	MyQuote     string `json:"my_quote,omitempty"`
+	Verified    *bool  `json:"verified,omitempty"` // server: the quote was found (nil = could not check)
+}
+
+type ResultA struct {
+	AuthorIntent string   `json:"author_intent"`
+	AuthorQuotes []string `json:"author_quotes"`
+	Reading      struct {
+		Match  string  `json:"match"` // close | partial | different
+		Missed []Point `json:"missed"`
+		Added  []Point `json:"added"`
+	} `json:"reading"`
+	Purpose struct {
+		Fit        string `json:"fit"` // fit | partial | misfit
+		Valid      bool   `json:"valid"`
+		Reasoning  string `json:"reasoning"`
+		Problem    string `json:"problem"`
+		Suggestion string `json:"suggestion"`
+	} `json:"purpose"`
+	Findings  []Finding `json:"findings"`
+	NextFocus string    `json:"next_focus"`
+}
+
+type Claim struct {
+	Claim          string   `json:"claim"`
+	MyQuote        string   `json:"my_quote"`
+	Evidence       []string `json:"evidence"`
+	HiddenPremises []string `json:"hidden_premises"`
+	Verified       *bool    `json:"verified,omitempty"`
+}
+
+type Drift struct {
+	Point        string `json:"point"`
+	MyQuote      string `json:"my_quote"`
+	EarlierField string `json:"earlier_field"` // intent | purpose
+	EarlierQuote string `json:"earlier_quote"`
+	Verified     *bool  `json:"verified,omitempty"`
+}
+
+type PastConflict struct {
+	EntryID      int64  `json:"entry_id"`
+	EarlierQuote string `json:"earlier_quote"`
+	MyQuote      string `json:"my_quote"`
+	Question     string `json:"question"`
+	// Filled by the server.
+	Title string `json:"title,omitempty"`
+	Date  string `json:"date,omitempty"`
+}
+
+type ResultB struct {
+	Summary       string         `json:"summary"`
+	Claims        []Claim        `json:"claims"`
+	Gaps          []Point        `json:"gaps"`
+	Drift         []Drift        `json:"drift"`
+	PastConflicts []PastConflict `json:"past_conflicts"`
+	Findings      []Finding      `json:"findings"`
+	Practice      struct {
+		Text    string `json:"text"`
+		Pattern string `json:"pattern"`
+	} `json:"practice"`
+}
+
+type CategorySuggestion struct {
+	Category string `json:"category"`
+	IsNew    bool   `json:"is_new"`
+	Reason   string `json:"reason"`
+}
+
+// ---- JSON Schemas ----
+
+func obj(props map[string]any) map[string]any {
+	req := make([]string, 0, len(props))
+	for k := range props {
+		req = append(req, k)
+	}
+	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
+}
+
+func arr(item any, max int) map[string]any {
+	return map[string]any{"type": "array", "items": item, "maxItems": max}
+}
+
+func enum(vals ...string) map[string]any { return map[string]any{"type": "string", "enum": vals} }
+
+var str = map[string]any{"type": "string"}
+
+func findingSchema(patterns, fields []string) map[string]any {
+	return obj(map[string]any{
+		"pattern":      enum(patterns...),
+		"field":        enum(fields...),
+		"my_quote":     str,
+		"source_quote": str,
+		"explanation":  str,
+		"question":     str,
+		"suggestion":   str,
+		"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+	})
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func schemaA(patterns []string) json.RawMessage {
+	return mustJSON(obj(map[string]any{
+		"author_intent": str,
+		"author_quotes": arr(str, 3),
+		"reading": obj(map[string]any{
+			"match":  enum("close", "partial", "different"),
+			"missed": arr(obj(map[string]any{"point": str, "source_quote": str}), 4),
+			"added":  arr(obj(map[string]any{"point": str, "my_quote": str}), 4),
+		}),
+		"purpose": obj(map[string]any{
+			"fit":        enum("fit", "partial", "misfit"),
+			"valid":      map[string]any{"type": "boolean"},
+			"reasoning":  str,
+			"problem":    str,
+			"suggestion": str,
+		}),
+		"findings":   arr(findingSchema(patterns, []string{"intent", "purpose"}), 4),
+		"next_focus": str,
+	}))
+}
+
+func schemaB(patterns []string) json.RawMessage {
+	return mustJSON(obj(map[string]any{
+		"summary": str,
+		"claims": arr(obj(map[string]any{
+			"claim": str, "my_quote": str, "evidence": arr(str, 5), "hidden_premises": arr(str, 4),
+		}), 4),
+		"gaps": arr(obj(map[string]any{"point": str, "my_quote": str}), 4),
+		"drift": arr(obj(map[string]any{
+			"point": str, "my_quote": str, "earlier_field": enum("intent", "purpose"), "earlier_quote": str,
+		}), 3),
+		"past_conflicts": arr(obj(map[string]any{
+			"entry_id": map[string]any{"type": "integer"}, "earlier_quote": str, "my_quote": str, "question": str,
+		}), 3),
+		"findings": arr(findingSchema(patterns, []string{"reflection", "intent", "purpose"}), 4),
+		"practice": obj(map[string]any{"text": str, "pattern": enum(append([]string{""}, patterns...)...)}),
+	}))
+}
+
+var schemaCategory = mustJSON(obj(map[string]any{
+	"category": str, "is_new": map[string]any{"type": "boolean"}, "reason": str,
+}))
+
+// ---- quote checks ----
+
+// squash keeps letters and digits only, so line breaks, spacing and quote marks do not matter.
+func squash(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if r == ' ' || r == '\n' || r == '\t' || r == '\r' || strings.ContainsRune("\"'“”‘’「」『』.,…·-–—()[]!?:;", r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// quoted reports whether quote appears in text. Very short quotes do not count as evidence.
+func quoted(text, quote string) bool {
+	q := squash(quote)
+	return len([]rune(q)) >= 4 && strings.Contains(squash(text), q)
+}
+
+func boolp(b bool) *bool { return &b }

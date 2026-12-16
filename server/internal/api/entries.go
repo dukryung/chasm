@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/source"
 	"github.com/dukryung/chasm/server/internal/store"
 )
@@ -32,6 +33,9 @@ func (s *Server) routeEntries(mux *http.ServeMux) {
 	h("GET /api/entries/{id}/file", s.entryFile)
 	h("PUT /api/entries/{id}/texts/{field}", s.saveText)
 	h("GET /api/entries/{id}/texts/{field}/versions", s.textVersions)
+	h("GET /api/entries/{id}/feedback", s.getFeedback)
+	h("POST /api/entries/{id}/feedback", s.requestFeedback)
+	h("DELETE /api/entries/{id}/suggestion", s.dismissSuggestion)
 }
 
 func pathID(r *http.Request) (int64, bool) {
@@ -260,6 +264,9 @@ func (s *Server) finishCreate(w http.ResponseWriter, r *http.Request, n store.Ne
 		s.storeError(w, err)
 		return false
 	}
+	if n.CategoryID == nil && s.Feedback != nil {
+		s.Feedback.SuggestCategory(UserID(r), id)
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "existing_entry_id": existing})
 	return true
 }
@@ -318,6 +325,12 @@ func (s *Server) patchEntry(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.SetCategory(r.Context(), UserID(r), id, cat); err != nil {
 		s.storeError(w, err)
 		return
+	}
+	if s.Feedback != nil { // a category chosen by hand settles the suggestion
+		if err := s.Feedback.DismissSuggestion(r.Context(), UserID(r), id); err != nil {
+			s.internal(w, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -397,4 +410,56 @@ func (s *Server) textVersions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, vs)
+}
+
+// ---- feedback ----
+
+func (s *Server) getFeedback(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok || s.Feedback == nil {
+		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
+		return
+	}
+	st, err := s.Feedback.Get(r.Context(), UserID(r), id)
+	if err != nil {
+		s.storeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) requestFeedback(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok || s.Feedback == nil {
+		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
+		return
+	}
+	var in struct {
+		Stage string `json:"stage"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	fid, err := s.Feedback.Request(r.Context(), UserID(r), id, in.Stage)
+	switch {
+	case errors.Is(err, feedback.ErrNotReady), errors.Is(err, feedback.ErrRunning):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.storeError(w, err)
+	default:
+		writeJSON(w, http.StatusAccepted, map[string]any{"id": fid})
+	}
+}
+
+func (s *Server) dismissSuggestion(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok || s.Feedback == nil {
+		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
+		return
+	}
+	if err := s.Feedback.DismissSuggestion(r.Context(), UserID(r), id); err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

@@ -2,6 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
 import { KindBadge, minutes, shortDate } from "../components/bits";
+import {
+  FeedbackAView,
+  FeedbackBView,
+  FeedbackPending,
+  staleFields,
+  useFeedback,
+} from "../components/Feedback";
 import { useAutosave } from "../useAutosave";
 
 export function EntryPage() {
@@ -29,19 +36,48 @@ export function EntryPage() {
       </p>
     );
   if (!entry) return null;
-  return <Editor key={entry.id} entry={entry} categories={categories} />;
+  return (
+    <Editor key={entry.id} entry={entry} categories={categories} setCategories={setCategories} />
+  );
 }
 
-function Editor({ entry, categories }: { entry: Entry; categories: Category[] }) {
+// A new entry without a category gets an AI suggestion within a minute or so.
+const SUGGESTION_WAIT_MS = 3 * 60_000;
+
+function Editor({
+  entry,
+  categories,
+  setCategories,
+}: {
+  entry: Entry;
+  categories: Category[];
+  setCategories: (c: Category[]) => void;
+}) {
   const navigate = useNavigate();
   const intent = useAutosave(entry.id, "intent", entry.texts.intent);
   const purpose = useAutosave(entry.id, "purpose", entry.texts.purpose);
   const reflection = useAutosave(entry.id, "reflection", entry.texts.reflection);
   const [category, setCategory] = useState<number | null>(entry.category_id);
+  const [startedAt] = useState(() => Date.now());
+  const fresh =
+    entry.category_id === null && startedAt - Date.parse(entry.created_at) < SUGGESTION_WAIT_MS;
+  const feedback = useFeedback(entry.id, fresh);
+  const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState("");
 
-  // Until feedback A arrives (M2), ③ opens once ① and ② are written.
+  const fbA = feedback.state?.a ?? null;
+  const fbB = feedback.state?.b ?? null;
+  const aDone = fbA?.status === "done";
+  // Once feedback A has been seen, re-running it does not lock ③ again.
+  const [aSeen, setASeen] = useState(entry.status !== "draft");
+  useEffect(() => {
+    if (aDone) setASeen(true);
+  }, [aDone]);
   const firstDone = intent.value.trim() !== "" && purpose.value.trim() !== "";
-  const thirdOpen = firstDone || reflection.value.trim() !== "";
+  // ③ opens after feedback A (entries written before M2 keep their ③ open).
+  const thirdOpen =
+    aSeen || (entry.texts.reflection?.body ?? "").trim() !== "" || reflection.value.trim() !== "";
+  const current = { intent: intent.value, purpose: purpose.value, reflection: reflection.value };
 
   async function remove() {
     if (!window.confirm("이 글과 ①②③ 기록을 모두 지울까요?")) return;
@@ -58,6 +94,37 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
   const fields = [intent, purpose, reflection];
   const failed = fields.find((f) => f.state === "failed" || f.state === "retrying");
   const busy = fields.some((f) => f.state === "saving" || f.state === "dirty");
+
+  // Feedback reads the saved text, so it waits until every field is saved.
+  async function ask(stage: "A" | "B") {
+    setAsking(true);
+    setAskError("");
+    try {
+      fields.forEach((f) => f.flush());
+      await feedback.request(stage);
+    } catch (e) {
+      setAskError(e instanceof ApiError ? e.message : "요청하지 못했습니다");
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const suggestion = feedback.state?.suggestion ?? null;
+  async function applySuggestion() {
+    if (!suggestion) return;
+    try {
+      let target = categories.find((c) => c.name === suggestion.category);
+      if (!target) {
+        target = await api.createCategory(suggestion.category);
+        setCategories([...categories, target]);
+      }
+      await api.setCategory(entry.id, target.id);
+      setCategory(target.id);
+      await feedback.reload();
+    } catch (e) {
+      setAskError(e instanceof ApiError ? e.message : "카테고리를 바꾸지 못했습니다");
+    }
+  }
   const status = failed
     ? failed.state === "failed"
       ? `저장 안 됨 · ${failed.error}`
@@ -104,7 +171,10 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
           onChange={async (e) => {
             const v = e.target.value ? Number(e.target.value) : null;
             setCategory(v);
-            await api.setCategory(entry.id, v).catch(() => setCategory(entry.category_id));
+            await api
+              .setCategory(entry.id, v)
+              .then(() => feedback.reload())
+              .catch(() => setCategory(entry.category_id));
           }}
           style={{
             height: 32,
@@ -128,6 +198,42 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
         </button>
       </div>
 
+      {suggestion && category === null && (
+        <div
+          className="rise"
+          style={{
+            marginTop: 16,
+            padding: "10px 14px",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            display: "flex",
+            gap: 12,
+            alignItems: "center",
+            flexWrap: "wrap",
+            fontSize: 14,
+          }}
+        >
+          <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)" }}>
+            AI 추천
+          </span>
+          <strong>{suggestion.category}</strong>
+          {suggestion.is_new && (
+            <span style={{ fontSize: 12, color: "var(--muted)" }}>(새 카테고리)</span>
+          )}
+          <span style={{ flex: 1, color: "var(--fg-2)", fontSize: 13 }}>{suggestion.reason}</span>
+          <button className="btn" style={{ height: 30, fontSize: 13 }} onClick={applySuggestion}>
+            적용
+          </button>
+          <button
+            className="btn"
+            style={{ height: 30, fontSize: 13 }}
+            onClick={() => api.dismissSuggestion(entry.id).then(() => feedback.reload())}
+          >
+            닫기
+          </button>
+        </div>
+      )}
+
       <ol
         aria-label="진행 단계"
         style={{
@@ -142,9 +248,9 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
       >
         <Step done={intent.value.trim() !== ""}>① 화자의 의도</Step>
         <Step done={purpose.value.trim() !== ""}>② 나의 목적</Step>
-        <Step done={entry.status !== "draft"}>피드백 A</Step>
+        <Step done={aSeen}>피드백 A</Step>
         <Step done={reflection.value.trim() !== ""}>③ 나의 생각</Step>
-        <Step done={entry.status === "b_done"}>피드백 B</Step>
+        <Step done={fbB?.status === "done" || entry.status === "b_done"}>피드백 B</Step>
       </ol>
 
       <div
@@ -185,10 +291,38 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
             {...purpose}
           />
 
-          <Locked title="피드백 A 는 다음 단계(M2)에서 열립니다">
-            ①과 ②를 쓰면 AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다. 그전까지
-            AI 의 해석은 보이지 않아요.
-          </Locked>
+          {askError && (
+            <p role="alert" style={{ margin: 0, color: "var(--red)", fontSize: 14 }}>
+              {askError}
+            </p>
+          )}
+          {feedback.error && (
+            <p role="alert" style={{ margin: 0, color: "var(--red)", fontSize: 14 }}>
+              {feedback.error}
+            </p>
+          )}
+
+          {aDone && fbA ? (
+            <FeedbackAView
+              fb={fbA}
+              stale={staleFields(fbA, current, ["intent", "purpose"])}
+              busy={asking || busy}
+              onRerun={() => ask("A")}
+            />
+          ) : (
+            <FeedbackPending
+              stage="A"
+              fb={fbA}
+              ready={firstDone}
+              busy={asking || busy}
+              hint={
+                firstDone
+                  ? "AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다."
+                  : "①과 ②를 쓰면 받을 수 있어요. 그전까지 AI 의 해석은 보이지 않아요."
+              }
+              onRequest={() => ask("A")}
+            />
+          )}
 
           {thirdOpen ? (
             <FieldEditor
@@ -200,8 +334,31 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
               {...reflection}
             />
           ) : (
-            <Locked title="③ 나의 생각">①과 ②를 먼저 쓰면 열립니다.</Locked>
+            <Locked title="③ 나의 생각">피드백 A 를 받은 뒤에 열립니다.</Locked>
           )}
+
+          {thirdOpen &&
+            (fbB?.status === "done" ? (
+              <FeedbackBView
+                fb={fbB}
+                stale={staleFields(fbB, current, ["intent", "purpose", "reflection"])}
+                busy={asking || busy}
+                onRerun={() => ask("B")}
+              />
+            ) : (
+              <FeedbackPending
+                stage="B"
+                fb={fbB}
+                ready={aSeen && reflection.value.trim() !== ""}
+                busy={asking || busy}
+                hint={
+                  aSeen
+                    ? "③을 쓰면 주장·근거·숨은 전제를 나누고, 예전 글의 생각과 어긋나는 곳을 찾아 줍니다."
+                    : "피드백 A 를 받은 뒤에 받을 수 있어요."
+                }
+                onRequest={() => ask("B")}
+              />
+            ))}
         </section>
       </div>
     </>

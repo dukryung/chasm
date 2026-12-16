@@ -1,0 +1,221 @@
+// Package ai runs a model call that must answer with JSON matching a schema.
+//
+// chasm first runs on the owner's Claude subscription through the Claude Code CLI (`claude -p`).
+// Everything else talks to the Runner interface, so an API-key implementation can replace the CLI
+// without touching the feedback code.
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Request is one structured call.
+type Request struct {
+	System string          // instructions
+	Prompt string          // the material and the task
+	Schema json.RawMessage // JSON Schema the answer must match
+	Effort string          // low | medium | high | xhigh | max ("" = runner default)
+	// PDF, if set, is a file the model reads itself (figures and tables included).
+	// The prompt refers to it as ./source.pdf.
+	PDF string
+}
+
+// Result is the answer and what it cost.
+type Result struct {
+	Output       json.RawMessage `json:"-"`
+	Model        string          `json:"model"`
+	Effort       string          `json:"effort"`
+	InputTokens  int             `json:"input_tokens"`
+	OutputTokens int             `json:"output_tokens"`
+	CacheRead    int             `json:"cache_read_tokens"`
+	CostUSD      float64         `json:"cost_usd"` // API-equivalent; the subscription is not billed per call
+	DurationMS   int             `json:"duration_ms"`
+}
+
+type Runner interface {
+	Run(ctx context.Context, req Request) (*Result, error)
+}
+
+// ErrRefused is a call the model or its safety checks declined.
+var ErrRefused = errors.New("AI 가 이 요청에 답하지 않았습니다")
+
+// CLI runs `claude -p` with the owner's Claude login.
+type CLI struct {
+	Bin     string        // default "claude"
+	Model   string        // default "opus"
+	Effort  string        // default "high"
+	Timeout time.Duration // default 6 minutes
+	slots   chan struct{}
+}
+
+// NewCLI allows `parallel` calls at once.
+func NewCLI(bin, model, effort string, parallel int) *CLI {
+	if parallel < 1 {
+		parallel = 1
+	}
+	return &CLI{Bin: bin, Model: model, Effort: effort, slots: make(chan struct{}, parallel)}
+}
+
+func or(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// cliOutput is the part of `claude -p --output-format json` chasm reads.
+type cliOutput struct {
+	Type             string          `json:"type"`
+	Subtype          string          `json:"subtype"`
+	IsError          bool            `json:"is_error"`
+	Result           string          `json:"result"`
+	StructuredOutput json.RawMessage `json:"structured_output"`
+	StopReason       string          `json:"stop_reason"`
+	TotalCostUSD     float64         `json:"total_cost_usd"`
+	DurationMS       int             `json:"duration_ms"`
+	APIErrorStatus   any             `json:"api_error_status"`
+	Usage            struct {
+		InputTokens         int `json:"input_tokens"`
+		OutputTokens        int `json:"output_tokens"`
+		CacheReadTokens     int `json:"cache_read_input_tokens"`
+		CacheCreationTokens int `json:"cache_creation_input_tokens"`
+	} `json:"usage"`
+	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
+}
+
+func (c *CLI) Run(ctx context.Context, req Request) (*Result, error) {
+	if c.slots != nil {
+		select {
+		case c.slots <- struct{}{}:
+			defer func() { <-c.slots }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	timeout := c.Timeout
+	if timeout == 0 {
+		timeout = 6 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	// An empty working folder: no project CLAUDE.md, settings or hooks get loaded, and the only
+	// file the model can read is the PDF copied in.
+	dir, err := os.MkdirTemp("", "chasm-ai-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+
+	effort := or(req.Effort, or(c.Effort, "high"))
+	model := or(c.Model, "opus")
+	args := []string{"-p",
+		"--output-format", "json",
+		"--json-schema", string(req.Schema),
+		"--system-prompt", req.System,
+		"--model", model,
+		"--effort", effort,
+		"--no-session-persistence",
+		"--strict-mcp-config",
+		"--setting-sources", "", // no user/project settings, hooks or CLAUDE.md
+	}
+	if req.PDF != "" {
+		data, err := os.ReadFile(req.PDF)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "source.pdf"), data, 0o600); err != nil {
+			return nil, err
+		}
+		args = append(args, "--tools", "Read", "--allowedTools", "Read")
+	} else {
+		args = append(args, "--tools", "")
+	}
+
+	cmd := exec.CommandContext(ctx, or(c.Bin, "claude"), args...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(req.Prompt)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	runErr := cmd.Run()
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("AI 응답이 %s 안에 오지 않았습니다", timeout)
+	}
+
+	var out cliOutput
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = strings.TrimSpace(stdout.String())
+		}
+		if runErr != nil {
+			return nil, fmt.Errorf("claude 실행 실패: %v: %s", runErr, clip(msg, 300))
+		}
+		return nil, fmt.Errorf("claude 출력을 읽지 못했습니다: %s", clip(msg, 300))
+	}
+	if out.StopReason == "refusal" {
+		return nil, ErrRefused
+	}
+	if out.IsError || out.Subtype != "success" {
+		return nil, fmt.Errorf("AI 호출 실패 (%s): %s", out.Subtype, clip(out.Result, 300))
+	}
+	if len(out.StructuredOutput) == 0 || string(out.StructuredOutput) == "null" {
+		return nil, fmt.Errorf("AI 가 정해진 형식으로 답하지 않았습니다: %s", clip(out.Result, 200))
+	}
+	res := &Result{Output: out.StructuredOutput, Model: model, Effort: effort,
+		InputTokens:  out.Usage.InputTokens + out.Usage.CacheCreationTokens,
+		OutputTokens: out.Usage.OutputTokens, CacheRead: out.Usage.CacheReadTokens,
+		CostUSD: out.TotalCostUSD, DurationMS: out.DurationMS}
+	for name := range out.ModelUsage {
+		res.Model = name // the resolved model id, e.g. claude-opus-5-5
+		break
+	}
+	return res, nil
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// Fake answers from a function; for tests.
+type Fake struct {
+	Fn    func(req Request) (any, error)
+	mu    sync.Mutex
+	calls []Request
+}
+
+// Calls returns the requests received so far.
+func (f *Fake) Calls() []Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Request(nil), f.calls...)
+}
+
+func (f *Fake) Run(_ context.Context, req Request) (*Result, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, req)
+	f.mu.Unlock()
+	v, err := f.Fn(req)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Output: b, Model: "fake", Effort: or(req.Effort, "high"), InputTokens: len(req.Prompt) / 3, OutputTokens: len(b) / 3}, nil
+}
