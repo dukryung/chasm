@@ -17,7 +17,9 @@ case "$1" in
     record SessionStart started "$(field .source)"
     # Retro candidates waiting for review (retro/daily.sh writes them): tell the person and Claude
     # on a fresh session. Nothing is applied without the person; /retro asks first.
-    pend="$HARNESS_HOME/retro/$(project_name)/pending.json"
+    # Same folder name as retro.py's project_id: <name>-<first 6 of sha1(real path of the root)>.
+    root="$(cd "$(git -C "$PROJECT_DIR" rev-parse --show-toplevel 2>/dev/null || echo "$PROJECT_DIR")" 2>/dev/null && pwd -P)"
+    pend="$HARNESS_HOME/retro/$(basename "$root")-$(printf %s "$root" | shasum | cut -c1-6)/pending.json"
     case "$(field .source)" in startup | clear | "") ;; *) pend="" ;; esac
     if [ -n "$pend" ] && [ -f "$pend" ] && [ "$HAVE_JQ" = 1 ]; then
       n="$(jq -r '.count // 0' "$pend" 2>/dev/null)"; hi="$(jq -r '.high // 0' "$pend" 2>/dev/null)"

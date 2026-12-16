@@ -2,6 +2,7 @@
 description: 하네스 회고 — 기록에서 반복된 실패·차단·대기를 찾아 개선안을 묻고, 적용하고, MR/PR 과 브리핑까지
 argument-hint: "[--days N]"
 ---
+<!-- claude-harness:retro — 키트가 관리하는 파일. install.sh 가 덮어쓴다. 고치려면 키트의 templates/commands/retro.md -->
 
 하네스 회고를 진행한다. 목적: 지난 세션들에서 되풀이된 문제를 규칙·설정으로 막아, 다음 세션이 같은 실수를
 하지 않게 한다. 적용은 **사람이 고른 것만** 한다.
@@ -16,7 +17,7 @@ argument-hint: "[--days N]"
   기록 파일 전체를 읽지 말고 `grep`/`jq` 로 그 부분만 본다.
 - 구체적인 수정안을 만든다: 고칠 파일, 바꿀 문장(전·후). 고칠 곳은 보통
   - `CLAUDE.md` — 반복되는 실수를 막는 한두 줄 규칙 (이미 있는 규칙이 지켜지지 않았다면 더 구체적으로)
-  - `.claude/harness.conf` — CHECKS(빠진 검사), FORMATTERS(포맷 때문에 실패), IGNORE_PATHS
+  - `.claude/harness.conf` — CHECKS(빠진 검사 추가), FORMATTERS(포맷 때문에 실패)
   - `.claude/agents/reviewer.md` — 고위험 영역, 의도된 설계
   - `.claude/settings.json` `permissions.allow` — 자주 승인한 **읽기 전용·안전한** 명령만
   - 키트(`~/Projects/claude-harness`) — guard 오탐, 훅 버그처럼 모든 프로젝트에 해당하는 것. 프로젝트의
@@ -25,8 +26,13 @@ argument-hint: "[--days N]"
   (규칙 문장 → 검사·훅으로).
 - 조치가 필요 없으면(일회성, 의도된 차단) "조치 안 함"과 이유를 쓴다.
 
-금지: 안전장치를 약하게 하는 수정안은 내지 않는다 — deny 규칙·guard 검사·보호 브랜치·샌드박스를 빼거나 넓히기,
-실패하는 검사를 CHECKS 에서 빼기, 테스트 건너뛰기. 그런 문제는 "사람 판단 필요"로만 보고한다.
+금지: 안전장치를 약하게 하는 수정안은 내지 않는다. 그런 문제는 표에 수정안으로 올리지 말고 "사람 판단 필요"로만
+보고한다.
+- deny 규칙·guard 검사·보호 브랜치(PROTECTED_BRANCHES)·샌드박스를 빼거나 넓히기
+- 실패하는 검사를 CHECKS 에서 빼거나 약하게 하기, 테스트 건너뛰기
+- `IGNORE_PATHS` 넓히기(그 경로는 검사가 안 돎), `SECRET_REGEX` 줄이기, `SKIP_ENV_VARS` 늘리기
+- `.claude/settings.json` 의 hooks·deny·ask·defaultMode 바꾸기, 자동 모드 설정 바꾸기
+  (`permissions.allow` 에 읽기 전용 명령을 더하는 것만 수정안으로 낼 수 있다)
 
 ## 3. 적용 전에 묻기 (필수)
 표로 보여 준다: `ID | 우선 | 문제(횟수) | 원인 | 수정안(파일) `. 그다음 AskUserQuestion(multiSelect)으로
@@ -39,7 +45,9 @@ argument-hint: "[--days N]"
 2. `git switch -c retro/<YYYYMMDD> origin/<대상>` (작업 중인 변경이 있으면 먼저 사람에게 묻는다).
 3. 고른 수정안을 적용한다. 키트 쪽 수정안은 이 브랜치에 넣지 않고 따로 보고한다(사람이 원하면 키트 저장소에서
    별도 브랜치·MR).
-4. `.claude/retro/LOG.md` 맨 위(제목 아래)에 이번 회고를 덧붙인다. 키 표기를 지킨다(다음 회고가 재발을 잰다):
+4. `.claude/retro/LOG.md` 맨 위(제목 아래)에 이번 회고를 덧붙인다. 키 표기를 지킨다. 다음 회고는 이 줄이
+   대상 브랜치에 **병합된 시각** 이후의 신호만 재발로 센다. "조치 안 함" 줄의 키는 재발로 세지 않는다
+   (적용하지 않기로 고른 후보도 이유와 함께 "조치 안 함"으로 남긴다):
    ```
    ## YYYY-MM-DD
    - [kind:xxxxxxxx] 문제 → 조치 (파일)
