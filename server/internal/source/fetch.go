@@ -100,7 +100,9 @@ var blocked = func() []netip.Prefix {
 		"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15",
 		"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
 		"::/128", "::1/128", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8", "2001:db8::/32",
-		"100::/64",
+		"100::/64", "::/96", // IPv4-compatible (deprecated)
+		"64:ff9b:1::/48", // local-use NAT64
+		"2001::/32",      // Teredo tunnels
 	} {
 		out = append(out, netip.MustParsePrefix(c))
 	}
@@ -125,6 +127,9 @@ func publicIP(ip net.IP) bool {
 	} else if sixTo4.Contains(addr) {
 		b := addr.As16()
 		addr = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
+	}
+	if !addr.IsGlobalUnicast() {
+		return false
 	}
 	for _, p := range blocked {
 		if p.Contains(addr) {

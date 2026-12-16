@@ -4,19 +4,12 @@ import { api, ApiError, type Field, type Text } from "./api";
 export type SaveState = "idle" | "dirty" | "saving" | "saved" | "retrying" | "failed";
 
 const RETRY_MS = 3000;
-// fetch keepalive allows about 64KB in flight; larger bodies are sent normally.
-const KEEPALIVE_LIMIT = 60_000;
+// The browser allows about 64KB of keepalive requests in flight per page, shared by the three
+// fields that flush together when the tab closes; each takes a third, measured in UTF-8 bytes.
+const KEEPALIVE_BYTES = 20_000;
+const fitsKeepalive = (body: string) =>
+  new TextEncoder().encode(JSON.stringify({ body })).length < KEEPALIVE_BYTES;
 
-/**
- * Keeps one field in sync with the server.
- *
- * - Saves `delay` ms after the last keystroke, one request at a time: a change made while a save is
- *   in flight waits for it, so an older body can never land after a newer one.
- * - Network and server (5xx) failures retry every few seconds while the editor is open; a refused
- *   save (4xx: too long, logged out, deleted) stops and shows the error.
- * - Leaving the page or the editor sends the last change with keepalive, so closing the tab right
- *   after typing does not lose it.
- */
 export function useAutosave(entryId: number, field: Field, initial: Text | undefined, delay = 800) {
   const [value, setValue] = useState(initial?.body ?? "");
   const [state, setState] = useState<SaveState>("idle");
@@ -27,7 +20,7 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
   const inFlight = useRef(false);
   const mounted = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const flushRef = useRef<(keepalive?: boolean) => void>(() => undefined);
+  const flushRef = useRef<(mode?: "normal" | "closing") => void>(() => undefined);
 
   const schedule = (ms: number) => {
     clearTimeout(timer.current);
@@ -35,20 +28,25 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
   };
 
   const flush = useCallback(
-    async (keepalive = false) => {
+    async (mode: "normal" | "closing" = "normal") => {
       clearTimeout(timer.current);
-      if (inFlight.current || pending.current === null) return; // the running save picks it up
+      if (pending.current === null) return;
+      // The running save picks up newer text when it ends, unless the tab is closing.
+      if (inFlight.current && mode !== "closing") return;
       const body = pending.current;
       pending.current = null;
       inFlight.current = true;
       if (mounted.current) setState("saving");
+      const keepalive = mode === "closing" && fitsKeepalive(body);
       try {
-        const t = await api.saveText(
-          entryId,
-          field,
-          body,
-          keepalive && body.length < KEEPALIVE_LIMIT,
-        );
+        let t;
+        try {
+          t = await api.saveText(entryId, field, body, keepalive);
+        } catch (e) {
+          // A keepalive request the browser refuses (over its budget) is a TypeError: send normally.
+          if (!keepalive || !(e instanceof TypeError)) throw e;
+          t = await api.saveText(entryId, field, body);
+        }
         if (mounted.current) {
           setVersion(t.version);
           setError("");
@@ -56,13 +54,18 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
         }
       } catch (e) {
         // Put the body back only if nothing newer was typed meanwhile.
-        if (pending.current === null) pending.current = body;
+        const newer = pending.current !== null;
+        if (!newer) pending.current = body;
         const refused =
           e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429;
         if (mounted.current) {
           setError(e instanceof ApiError ? e.message : "서버에 연결할 수 없습니다");
           setState(refused ? "failed" : "retrying");
           if (!refused) schedule(RETRY_MS);
+        } else if (newer && !refused) {
+          // The editor is gone and this save failed: still send the newer text once.
+          inFlight.current = false;
+          void flushRef.current(mode);
         }
         return;
       } finally {
@@ -70,8 +73,8 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
       }
       // Typed while this save ran: save that too (at once if the editor is gone).
       if (pending.current !== null) {
-        if (mounted.current) schedule(keepalive ? 0 : delay);
-        else void flushRef.current(true);
+        if (mounted.current) schedule(delay);
+        else void flushRef.current(mode);
       }
     },
     [entryId, field, delay],
@@ -88,7 +91,7 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
     [delay],
   );
 
-  /** Drop unsaved changes (before deleting the entry). */
+  /** Drop unsaved changes (after the entry was deleted). */
   const discard = useCallback(() => {
     clearTimeout(timer.current);
     pending.current = null;
@@ -96,13 +99,13 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
 
   useEffect(() => {
     mounted.current = true;
-    const onHide = () => flushRef.current(true);
+    const onHide = () => flushRef.current("closing");
     window.addEventListener("pagehide", onHide);
     return () => {
       window.removeEventListener("pagehide", onHide);
       mounted.current = false;
       clearTimeout(timer.current);
-      flushRef.current(true); // last chance; no retries after this
+      flushRef.current(); // leaving the editor in the app: send now, no retries after this
     };
   }, []);
 

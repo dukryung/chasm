@@ -359,8 +359,9 @@ func (s *Server) entryFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", "entry-"+strconv.FormatInt(id, 10)+".pdf"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// Scripts inside a PDF must not run with this site's cookies.
-	w.Header().Set("Content-Security-Policy", "sandbox")
+	// No "Content-Security-Policy: sandbox": Chrome's built-in viewer then shows nothing. The
+	// browsers' PDF viewers do not run a PDF's scripts with this site's access, and the files are
+	// the user's own uploads. Revisit before chasm is public (serve files from another origin).
 	// Hide ReadFrom so the copy does not use sendfile, which some sandboxes (macOS Seatbelt, where
 	// the harness checks run) block mid-file. A plain copy is fine for a local file of at most 32MB.
 	http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(s.DataDir, e.FilePath))

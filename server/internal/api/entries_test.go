@@ -354,16 +354,6 @@ func TestFailedPDFEntryLeavesNoFile(t *testing.T) {
 	}
 }
 
-func TestPDFServedSandboxed(t *testing.T) {
-	a := newApp(t)
-	_, out := a.upload("p.pdf", source.MinimalPDF("x"), a.ts.URL, nil)
-	res := get(t, a.c, fmt.Sprintf("%s/api/entries/%d/file", a.ts.URL, int64(out["id"].(float64))))
-	res.Body.Close()
-	if res.Header.Get("Content-Security-Policy") != "sandbox" {
-		t.Errorf("CSP: %q", res.Header.Get("Content-Security-Policy"))
-	}
-}
-
 func TestSameTextDifferentURLKeepsOwnSource(t *testing.T) {
 	a := newApp(t)
 	ctx := context.Background()

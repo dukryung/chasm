@@ -24,6 +24,9 @@ var ErrNotPDF = errors.New("PDF 파일이 아닙니다")
 // PDFTimeout bounds parsing: some malformed PDFs make the parser loop or grow without end.
 var PDFTimeout = 20 * time.Second
 
+// parsing allows two PDF parses at once, so parses left running after a timeout cannot pile up.
+var parsing = make(chan struct{}, 2)
+
 // PDF checks an uploaded PDF and extracts display text. The file itself is what the AI reads
 // (with figures and tables), so text that fails to extract is not an error: Text may be empty.
 // Parsing runs in its own goroutine under PDFTimeout; on timeout that goroutine is abandoned
@@ -39,8 +42,14 @@ func PDF(data []byte, filename string) (*Article, error) {
 		a   *Article
 		err error
 	}
+	select {
+	case parsing <- struct{}{}:
+	case <-time.After(PDFTimeout):
+		return nil, errors.New("다른 PDF 를 읽는 중입니다. 잠시 뒤에 다시 올리세요")
+	}
 	done := make(chan result, 1)
 	go func() {
+		defer func() { <-parsing }() // released when the parser really ends
 		a, err := parsePDF(data, filename)
 		done <- result{a, err}
 	}()

@@ -152,6 +152,7 @@ func TestPublicIP(t *testing.T) {
 		"::ffff:127.0.0.1": false,
 		"64:ff9b::a00:1":   false, "64:ff9b::5db8:d822": true, // NAT64 of 10.0.0.1 / of a public address
 		"2002:c0a8:0001::1": false, // 6to4 of 192.168.0.1
+		"64:ff9b:1::a00:1":  false, "2001:0:4136:e378::1": false, "::a00:1": false,
 	} {
 		if got := publicIP(net.ParseIP(addr)); got != want {
 			t.Errorf("%s: public=%v, want %v", addr, got, want)

@@ -45,8 +45,13 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
 
   async function remove() {
     if (!window.confirm("이 글과 ①②③ 기록을 모두 지울까요?")) return;
+    try {
+      await api.deleteEntry(entry.id);
+    } catch (e) {
+      window.alert(e instanceof ApiError ? e.message : "지우지 못했습니다");
+      return;
+    }
     [intent, purpose, reflection].forEach((f) => f.discard());
-    await api.deleteEntry(entry.id);
     navigate("/");
   }
 

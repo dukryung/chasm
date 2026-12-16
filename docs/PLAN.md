@@ -165,6 +165,8 @@ practices(id, user_id, pattern_id, text, status[active|done], created_at)       
     새 마이그레이션의 복합 FK `(id, user_id)` 또는 핸들러 검사 + 테스트 (M0 리뷰 지적)
   - 로그인 시도 제한을 전역이 아니라 접속자별로, 쿠키 `Secure`(HTTPS), `CHASM_HOSTS` 에 공개 도메인
   - 서버와 `set-password` 를 동시에 처음 실행하면 마이그레이션이 겹칠 수 있음 (데이터 손실 없음)
+  - PDF 분석을 별도 프로세스로 격리 (지금은 20초 제한 + 동시 2개), PDF 는 다른 origin 에서 제공
+  - 사용자를 지울 때 그 사용자만 쓰던 PDF 파일 정리
 
 ### 화면 디자인
 - 시안: https://claude.ai/artifact/4VHDUB3HPJLkjBujbq9A6U (화면 7개: 시작 · 라이브러리 · 새 글 · ①② 작성 · 피드백 A·③ · 피드백 B·지적 검토 · 사고 패턴)

@@ -85,15 +85,49 @@ test("a refused save (4xx) stops instead of retrying forever", async () => {
   expect(calls).toHaveLength(1);
 });
 
-test("leaving the editor sends the last change with keepalive, and no retries follow", async () => {
+test("leaving the editor sends the last change at once, and no retries follow", async () => {
   const { result, unmount } = renderHook(() => useAutosave(1, "intent", undefined, 800));
   act(() => result.current.change("마지막 문장"));
   unmount();
-  expect(calls).toEqual([expect.objectContaining({ body: "마지막 문장", keepalive: true })]);
+  expect(calls).toEqual([expect.objectContaining({ body: "마지막 문장", keepalive: false })]);
   calls[0].resolve(0);
   await settle();
   await act(async () => vi.advanceTimersByTime(30_000));
   expect(calls).toHaveLength(1);
+});
+
+test("closing the tab sends newer text with keepalive even while a save runs", async () => {
+  const { result } = renderHook(() => useAutosave(1, "intent", undefined, 800));
+  act(() => result.current.change("a"));
+  await act(async () => vi.advanceTimersByTime(800));
+  act(() => result.current.change("ab"));
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(calls.map((c) => [c.body, c.keepalive])).toEqual([
+    ["a", false],
+    ["ab", true],
+  ]);
+});
+
+test("a long Korean text is not sent with keepalive (over the byte budget)", async () => {
+  const { result } = renderHook(() => useAutosave(1, "intent", undefined, 800));
+  act(() => result.current.change("가".repeat(8000))); // 24KB in UTF-8
+  act(() => {
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(calls[0].keepalive).toBe(false);
+});
+
+test("if the editor is gone and the running save fails, newer text is still sent once", async () => {
+  const { result, unmount } = renderHook(() => useAutosave(1, "intent", undefined, 800));
+  act(() => result.current.change("old"));
+  await act(async () => vi.advanceTimersByTime(800));
+  act(() => result.current.change("new"));
+  unmount();
+  calls[0].resolve(0);
+  await settle();
+  expect(calls.map((c) => c.body)).toEqual(["old", "new"]);
 });
 
 test("discard drops unsaved text (entry being deleted)", async () => {
