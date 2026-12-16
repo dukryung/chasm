@@ -321,3 +321,61 @@ func TestOtherUsersRowsAreInvisible(t *testing.T) {
 		t.Errorf("categories leak: %+v", cats)
 	}
 }
+
+func TestSharedPDFFileSurvivesOtherUsersDelete(t *testing.T) {
+	a := newApp(t)
+	ctx := context.Background()
+	pdf := source.MinimalPDF("Shared paper")
+	_, out := a.upload("p.pdf", pdf, a.ts.URL, nil)
+	mine := int64(out["id"].(float64))
+
+	// Another user holds the same file through their own source row.
+	a.store.DB.Exec(`INSERT INTO users(id, password_hash) VALUES (2, 'x')`)
+	art, _ := source.PDF(pdf, "p.pdf")
+	rel := filepath.Join("files", art.Hash+".pdf")
+	if _, err := a.store.CreateEntry(ctx, 2, storepkg.NewEntry{Kind: "pdf", Article: art, FilePath: rel}); err != nil {
+		t.Fatal(err)
+	}
+	a.do("DELETE", fmt.Sprintf("/api/entries/%d", mine), nil, nil)
+	if _, err := os.Stat(filepath.Join(a.data, rel)); err != nil {
+		t.Fatalf("other user's PDF removed: %v", err)
+	}
+}
+
+func TestFailedPDFEntryLeavesNoFile(t *testing.T) {
+	a := newApp(t)
+	code, _ := a.upload("p.pdf", source.MinimalPDF("Orphan"), a.ts.URL, map[string]string{"category_id": "999"})
+	if code != 404 {
+		t.Fatalf("unknown category: %d", code)
+	}
+	files, _ := filepath.Glob(filepath.Join(a.data, "files", "*"))
+	if len(files) != 0 {
+		t.Errorf("files left behind: %v", files)
+	}
+}
+
+func TestPDFServedSandboxed(t *testing.T) {
+	a := newApp(t)
+	_, out := a.upload("p.pdf", source.MinimalPDF("x"), a.ts.URL, nil)
+	res := get(t, a.c, fmt.Sprintf("%s/api/entries/%d/file", a.ts.URL, int64(out["id"].(float64))))
+	res.Body.Close()
+	if res.Header.Get("Content-Security-Policy") != "sandbox" {
+		t.Errorf("CSP: %q", res.Header.Get("Content-Security-Policy"))
+	}
+}
+
+func TestSameTextDifferentURLKeepsOwnSource(t *testing.T) {
+	a := newApp(t)
+	ctx := context.Background()
+	art1, _ := source.FromText("제목", article)
+	art1.URL = "https://a.example/1"
+	art2 := *art1
+	art2.URL, art2.Title = "https://b.example/2", "다른 제목"
+	id1, _ := a.store.CreateEntry(ctx, 1, storepkg.NewEntry{Kind: "url", Article: art1})
+	id2, _ := a.store.CreateEntry(ctx, 1, storepkg.NewEntry{Kind: "url", Article: &art2})
+	e1, _ := a.store.Entry(ctx, 1, id1)
+	e2, _ := a.store.Entry(ctx, 1, id2)
+	if e1.URL == e2.URL || e2.Title != "다른 제목" {
+		t.Errorf("second link took the first one's source: %q %q", e2.URL, e2.Title)
+	}
+}

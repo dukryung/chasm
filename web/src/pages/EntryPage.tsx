@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
 import { KindBadge, minutes, shortDate } from "../components/bits";
-import { useAutosave, type SaveState } from "../useAutosave";
+import { useAutosave } from "../useAutosave";
 
 export function EntryPage() {
   const id = Number(useParams().id);
@@ -45,18 +45,23 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
 
   async function remove() {
     if (!window.confirm("이 글과 ①②③ 기록을 모두 지울까요?")) return;
+    [intent, purpose, reflection].forEach((f) => f.discard());
     await api.deleteEntry(entry.id);
     navigate("/");
   }
 
-  const states = [intent.state, purpose.state, reflection.state];
-  const overall: SaveState = states.includes("error")
-    ? "error"
-    : states.some((s) => s === "saving" || s === "dirty")
-      ? "saving"
-      : states.includes("saved")
-        ? "saved"
-        : "idle";
+  const fields = [intent, purpose, reflection];
+  const failed = fields.find((f) => f.state === "failed" || f.state === "retrying");
+  const busy = fields.some((f) => f.state === "saving" || f.state === "dirty");
+  const status = failed
+    ? failed.state === "failed"
+      ? `저장 안 됨 · ${failed.error}`
+      : "저장 실패 · 다시 시도 중"
+    : busy
+      ? "저장 중…"
+      : fields.some((f) => f.state === "saved")
+        ? "자동 저장됨"
+        : "";
 
   return (
     <>
@@ -83,16 +88,10 @@ function Editor({ entry, categories }: { entry: Entry; categories: Category[] })
           style={{
             fontFamily: "var(--mono)",
             fontSize: 12,
-            color: overall === "error" ? "var(--red)" : "var(--muted)",
+            color: failed ? "var(--red)" : "var(--muted)",
           }}
         >
-          {overall === "error"
-            ? "저장 실패 · 다시 시도 중"
-            : overall === "saving"
-              ? "저장 중…"
-              : overall === "saved"
-                ? "자동 저장됨"
-                : ""}
+          {status}
         </span>
         <select
           aria-label="카테고리"

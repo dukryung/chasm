@@ -34,6 +34,7 @@ type Server struct {
 	Log          *slog.Logger
 
 	limiter loginLimiter
+	fileMu  sync.Mutex // serializes saving and deleting stored files
 }
 
 type ctxKey struct{}

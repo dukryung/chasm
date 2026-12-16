@@ -201,39 +201,67 @@ func (s *Server) createPDFEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		cat = &id
 	}
-	// Files are named by content hash, so the same PDF is stored once.
+	// Files are named by content hash, so the same PDF is stored once for everyone. Saving the file
+	// and recording it happen under fileMu, as does deleting, so a delete cannot remove a file
+	// that an upload is about to point at.
 	rel := filepath.Join("files", a.Hash+".pdf")
-	full := filepath.Join(s.DataDir, rel)
-	if _, err := os.Stat(full); errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
-			s.internal(w, err)
-			return
-		}
-		tmp := full + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
-			s.internal(w, err)
-			return
-		}
-		if err := os.Rename(tmp, full); err != nil {
-			s.internal(w, err)
-			return
-		}
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	if err := s.writeFile(rel, data); err != nil {
+		s.internal(w, err)
+		return
 	}
-	s.finishCreate(w, r, store.NewEntry{Kind: "pdf", Article: a, FilePath: rel, CategoryID: cat})
+	if !s.finishCreate(w, r, store.NewEntry{Kind: "pdf", Article: a, FilePath: rel, CategoryID: cat}) {
+		s.removeIfUnused(r, rel)
+	}
 }
 
-func (s *Server) finishCreate(w http.ResponseWriter, r *http.Request, n store.NewEntry) {
+// writeFile stores data at DataDir/rel through a unique temp file and a rename. Rewriting an
+// existing file is harmless: same name, same content.
+func (s *Server) writeFile(rel string, data []byte) error {
+	full := filepath.Join(s.DataDir, rel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(full), ".upload-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op after a successful rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), full)
+}
+
+func (s *Server) removeIfUnused(r *http.Request, rel string) {
+	used, err := s.Store.FileInUse(r.Context(), rel)
+	if err != nil || used {
+		return
+	}
+	if err := os.Remove(filepath.Join(s.DataDir, rel)); err != nil && !errors.Is(err, os.ErrNotExist) && s.Log != nil {
+		s.Log.Warn("PDF 를 지우지 못했습니다", "file", rel, "err", err)
+	}
+}
+
+// finishCreate records the entry and answers; false if it failed (and the error was sent).
+func (s *Server) finishCreate(w http.ResponseWriter, r *http.Request, n store.NewEntry) bool {
 	existing, err := s.Store.FindByHash(r.Context(), UserID(r), n.Article.Hash)
 	if err != nil {
 		s.internal(w, err)
-		return
+		return false
 	}
 	id, err := s.Store.CreateEntry(r.Context(), UserID(r), n)
 	if err != nil {
 		s.storeError(w, err)
-		return
+		return false
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "existing_entry_id": existing})
+	return true
 }
 
 func (s *Server) listEntries(w http.ResponseWriter, r *http.Request) {
@@ -300,15 +328,15 @@ func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
 		return
 	}
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
 	orphan, err := s.Store.DeleteEntry(r.Context(), UserID(r), id)
 	if err != nil {
 		s.storeError(w, err)
 		return
 	}
 	if orphan != "" {
-		if err := os.Remove(filepath.Join(s.DataDir, orphan)); err != nil && !errors.Is(err, os.ErrNotExist) && s.Log != nil {
-			s.Log.Warn("PDF 를 지우지 못했습니다", "file", orphan, "err", err)
-		}
+		s.removeIfUnused(r, orphan)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -331,6 +359,8 @@ func (s *Server) entryFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", "entry-"+strconv.FormatInt(id, 10)+".pdf"))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// Scripts inside a PDF must not run with this site's cookies.
+	w.Header().Set("Content-Security-Policy", "sandbox")
 	// Hide ReadFrom so the copy does not use sendfile, which some sandboxes (macOS Seatbelt, where
 	// the harness checks run) block mid-file. A plain copy is fine for a local file of at most 32MB.
 	http.ServeFile(struct{ http.ResponseWriter }{w}, r, filepath.Join(s.DataDir, e.FilePath))

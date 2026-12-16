@@ -11,10 +11,16 @@ export class ApiError extends Error {
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  keepalive = false,
+): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
+    keepalive,
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -98,8 +104,9 @@ export const api = {
   setCategory: (id: number, category_id: number | null) =>
     request<{ ok: true }>("PATCH", `/api/entries/${id}`, { category_id }),
   deleteEntry: (id: number) => request<{ ok: true }>("DELETE", `/api/entries/${id}`),
-  saveText: (id: number, field: Field, body: string) =>
-    request<Text>("PUT", `/api/entries/${id}/texts/${field}`, { body }),
+  /** keepalive: the request survives the tab closing (body must be under ~64KB). */
+  saveText: (id: number, field: Field, body: string, keepalive = false) =>
+    request<Text>("PUT", `/api/entries/${id}/texts/${field}`, { body }, keepalive),
   versions: (id: number, field: Field) =>
     request<Text[]>("GET", `/api/entries/${id}/texts/${field}/versions`),
 };

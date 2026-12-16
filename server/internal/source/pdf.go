@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ledongthuc/pdf"
@@ -20,15 +21,38 @@ const (
 
 var ErrNotPDF = errors.New("PDF 파일이 아닙니다")
 
+// PDFTimeout bounds parsing: some malformed PDFs make the parser loop or grow without end.
+var PDFTimeout = 20 * time.Second
+
 // PDF checks an uploaded PDF and extracts display text. The file itself is what the AI reads
 // (with figures and tables), so text that fails to extract is not an error: Text may be empty.
-func PDF(data []byte, filename string) (a *Article, err error) {
+// Parsing runs in its own goroutine under PDFTimeout; on timeout that goroutine is abandoned
+// (it ends when the parser does). Before chasm is public, run it in a separate process instead.
+func PDF(data []byte, filename string) (*Article, error) {
 	if len(data) > MaxPDFBytes {
 		return nil, errors.New("PDF 가 32MB 보다 큽니다")
 	}
 	if !bytes.HasPrefix(data, []byte("%PDF-")) {
 		return nil, ErrNotPDF
 	}
+	type result struct {
+		a   *Article
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		a, err := parsePDF(data, filename)
+		done <- result{a, err}
+	}()
+	select {
+	case r := <-done:
+		return r.a, r.err
+	case <-time.After(PDFTimeout):
+		return nil, errors.New("PDF 를 읽는 데 너무 오래 걸립니다. 다른 파일로 시도하세요")
+	}
+}
+
+func parsePDF(data []byte, filename string) (a *Article, err error) {
 	// The parser panics on some malformed files.
 	defer func() {
 		if r := recover(); r != nil {

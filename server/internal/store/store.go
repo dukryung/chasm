@@ -185,8 +185,10 @@ func (s *Store) CreateEntry(ctx context.Context, uid int64, n NewEntry) (int64, 
 	}
 	a := n.Article
 	var sourceID int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM sources WHERE user_id = ? AND sha256 = ? AND kind = ? ORDER BY id LIMIT 1`,
-		uid, a.Hash, n.Kind).Scan(&sourceID)
+	// Reuse an identical source; a link must also have the same address (mirrors and shared error
+	// templates can extract to the same text).
+	err = tx.QueryRowContext(ctx, `SELECT id FROM sources WHERE user_id = ? AND sha256 = ? AND kind = ?
+		AND COALESCE(url, '') = ? ORDER BY id LIMIT 1`, uid, a.Hash, n.Kind, a.URL).Scan(&sourceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		var fetched any
 		if n.Kind == "url" {
@@ -422,9 +424,26 @@ func (s *Store) DeleteEntry(ctx context.Context, uid, id int64) (orphanFile stri
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE id = ?`, sourceID); err != nil {
 			return "", err
 		}
-		orphanFile = file.String
+		// PDFs are stored once per content for everyone: the file goes only when no source of
+		// any user points at it.
+		if file.Valid {
+			var users int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE file_path = ?`, file.String).Scan(&users); err != nil {
+				return "", err
+			}
+			if users == 0 {
+				orphanFile = file.String
+			}
+		}
 	}
 	return orphanFile, tx.Commit()
+}
+
+// FileInUse reports whether any source (of any user) points at a stored file.
+func (s *Store) FileInUse(ctx context.Context, rel string) (bool, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sources WHERE file_path = ?`, rel).Scan(&n)
+	return n > 0, err
 }
 
 func affected(res sql.Result) error {
