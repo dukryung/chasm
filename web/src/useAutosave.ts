@@ -4,6 +4,7 @@ import { api, ApiError, type Field, type Text } from "./api";
 export type SaveState = "idle" | "dirty" | "saving" | "saved" | "retrying" | "failed";
 
 const RETRY_MS = 3000;
+const SETTLE_MS = 15_000;
 // The browser allows about 64KB of keepalive requests in flight per page, shared by the three
 // fields that flush together when the tab closes; each takes a third, measured in UTF-8 bytes.
 const KEEPALIVE_BYTES = 20_000;
@@ -18,6 +19,7 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
 
   const pending = useRef<string | null>(null); // newest unsaved body
   const inFlight = useRef(false);
+  const lastFailed = useRef(false);
   const mounted = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flushRef = useRef<(mode?: "normal" | "closing") => void>(() => undefined);
@@ -47,12 +49,14 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
           if (!keepalive || !(e instanceof TypeError)) throw e;
           t = await api.saveText(entryId, field, body);
         }
+        lastFailed.current = false;
         if (mounted.current) {
           setVersion(t.version);
           setError("");
           setState(pending.current === null ? "saved" : "dirty");
         }
       } catch (e) {
+        lastFailed.current = true;
         // Put the body back only if nothing newer was typed meanwhile.
         const newer = pending.current !== null;
         if (!newer) pending.current = body;
@@ -109,5 +113,20 @@ export function useAutosave(entryId: number, field: Field, initial: Text | undef
     };
   }, []);
 
-  return { value, change, state, error, version, flush: () => flush(), discard };
+  /**
+   * Save now and wait until the server has everything typed so far (or SETTLE_MS passes).
+   * Resolves false if something is still unsaved: a save failed or is too slow.
+   */
+  const settle = useCallback(async () => {
+    const until = Date.now() + SETTLE_MS;
+    await flush();
+    while (Date.now() < until && !lastFailed.current) {
+      if (!inFlight.current && pending.current === null) return true;
+      if (!inFlight.current) await flush();
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    return !inFlight.current && pending.current === null && !lastFailed.current;
+  }, [flush]);
+
+  return { value, change, state, error, version, flush: () => flush(), settle, discard };
 }

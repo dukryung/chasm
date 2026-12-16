@@ -23,3 +23,18 @@ func TestUncheckableSourceKeepsQuote(t *testing.T) {
 		t.Errorf("%+v %d", fs, dropped)
 	}
 }
+
+func TestMissedPointNeedsSourceQuote(t *testing.T) {
+	a := &ResultA{}
+	a.Reading.Missed = []Point{{Point: "인용 없음"}, {Point: "인용 있음", SourceQuote: "원문에 있는 문장입니다"}}
+	checkA(a, map[string]string{}, sourceText{text: "원문에 있는 문장입니다.", checkable: true})
+	if len(a.Reading.Missed) != 1 || a.Reading.Missed[0].Point != "인용 있음" {
+		t.Errorf("checkable source: %+v", a.Reading.Missed)
+	}
+	b := &ResultA{}
+	b.Reading.Missed = []Point{{Point: "PDF"}}
+	checkA(b, map[string]string{}, sourceText{})
+	if len(b.Reading.Missed) != 1 {
+		t.Errorf("uncheckable source dropped the point")
+	}
+}

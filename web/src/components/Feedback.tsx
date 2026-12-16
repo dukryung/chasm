@@ -21,18 +21,25 @@ const POLL_MS = 3000;
 export function useFeedback(entryId: number, waitSuggestion: boolean) {
   const [state, setState] = useState<FeedbackState | null>(null);
   const [error, setError] = useState("");
-  // Each effect run owns one polling chain; reload() restarts it. A chain whose run has ended
-  // (unmount, another entry, StrictMode's second mount) neither sets state nor polls again.
+  // One polling chain at a time; start() replaces it. Nothing polls once the page is gone:
+  // a chain checks `alive` after every await, and start() does nothing after unmount.
   const chain = useRef<{ alive: boolean; timer?: ReturnType<typeof setTimeout> }>({
     alive: false,
   });
+  const mounted = useRef(false);
+  // Waiting for the category suggestion: at most 10 polls per page visit, not per reload.
+  const suggestionPolls = useRef(0);
 
-  const start = useCallback(() => {
+  const stop = () => {
     chain.current.alive = false;
     clearTimeout(chain.current.timer);
+  };
+
+  const start = useCallback(async (): Promise<void> => {
+    stop();
+    if (!mounted.current) return;
     const me: { alive: boolean; timer?: ReturnType<typeof setTimeout> } = { alive: true };
     chain.current = me;
-    let polls = 0;
     const load = async (): Promise<void> => {
       try {
         const s = await api.feedback(entryId);
@@ -40,9 +47,9 @@ export function useFeedback(entryId: number, waitSuggestion: boolean) {
         setState(s);
         setError("");
         const running = s.a?.status === "running" || s.b?.status === "running";
-        const waiting = waitSuggestion && !s.suggestion && polls < 10;
+        const waiting = waitSuggestion && !s.suggestion && suggestionPolls.current < 10;
         if (running || waiting) {
-          if (!running) polls++;
+          if (!running) suggestionPolls.current++;
           me.timer = setTimeout(load, POLL_MS);
         }
       } catch (e) {
@@ -55,11 +62,11 @@ export function useFeedback(entryId: number, waitSuggestion: boolean) {
   }, [entryId, waitSuggestion]);
 
   useEffect(() => {
+    mounted.current = true;
     void start();
-    const current = chain;
     return () => {
-      current.current.alive = false;
-      clearTimeout(current.current.timer);
+      mounted.current = false;
+      stop();
     };
   }, [start]);
 

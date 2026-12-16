@@ -51,3 +51,24 @@ test("a reply arriving after unmount does not start polling again", async () => 
   await act(async () => vi.advanceTimersByTime(30_000));
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test("leaving while a feedback request is on its way does not start polling", async () => {
+  let accept: (r: Response) => void = () => undefined;
+  const fetch = vi.fn((_path: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? new Promise<Response>((r) => (accept = r))
+      : Promise.resolve(new Response(JSON.stringify(running), { status: 200 })),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const { result, unmount } = renderHook(() => useFeedback(7, false));
+  await settle();
+  const req = result.current.request("A");
+  unmount();
+  accept(new Response(JSON.stringify({ id: 1 }), { status: 202 }));
+  await act(async () => {
+    await req;
+  });
+  const before = fetch.mock.calls.length;
+  await act(async () => vi.advanceTimersByTime(30_000));
+  expect(fetch.mock.calls.length).toBe(before);
+});

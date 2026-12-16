@@ -138,3 +138,26 @@ test("discard drops unsaved text (entry being deleted)", async () => {
   await act(async () => vi.advanceTimersByTime(5000));
   expect(calls).toHaveLength(0);
 });
+
+test("settle waits for the save and reports whether it reached the server", async () => {
+  const { result } = renderHook(() => useAutosave(1, "intent", undefined, 800));
+  act(() => result.current.change("ok"));
+  let ok: boolean | undefined;
+  act(() => {
+    void result.current.settle().then((v) => (ok = v));
+  });
+  calls[0].resolve(200);
+  await settle();
+  await act(async () => vi.advanceTimersByTime(200));
+  expect(ok).toBe(true);
+
+  act(() => result.current.change("refused"));
+  let ok2: boolean | undefined;
+  act(() => {
+    void result.current.settle().then((v) => (ok2 = v));
+  });
+  calls[1].resolve(404);
+  await settle();
+  await act(async () => vi.advanceTimersByTime(200));
+  expect(ok2).toBe(false);
+});

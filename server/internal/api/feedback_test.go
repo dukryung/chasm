@@ -2,12 +2,12 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dukryung/chasm/server/internal/ai"
 	"github.com/dukryung/chasm/server/internal/feedback"
@@ -271,11 +271,12 @@ func TestRestartMarksRunningFailed(t *testing.T) {
 
 func TestCloseStopsRunningFeedback(t *testing.T) {
 	a := newApp(t)
-	release := make(chan struct{})
-	a.ai.Fn = func(req ai.Request) (any, error) {
+	started := make(chan struct{})
+	a.ai.FnCtx = func(ctx context.Context, req ai.Request) (any, error) {
 		if strings.Contains(string(req.Schema), "author_intent") {
-			<-release
-			return nil, errors.New("canceled")
+			close(started)
+			<-ctx.Done() // like the CLI: killed when the service stops
+			return nil, ctx.Err()
 		}
 		return fakeCoach(req)
 	}
@@ -283,19 +284,38 @@ func TestCloseStopsRunningFeedback(t *testing.T) {
 	a.write(id, "intent", myIntent)
 	a.write(id, "purpose", myPurpose)
 	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "A"}, nil)
-	done := make(chan struct{})
-	go func() { a.fb.Close(); close(done) }()
-	for {
-		if _, err := a.fb.Request(context.Background(), 1, id, "A"); errors.Is(err, feedback.ErrClosed) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	time.Sleep(20 * time.Millisecond) // Close cancels right after closing
-	close(release)
-	<-done
+	<-started
+	a.fb.Close()
 	if st := a.state(id); st.A == nil || st.A.Status != "failed" || !strings.Contains(st.A.Error, "멈춰") {
 		t.Fatalf("%+v", st.A)
+	}
+	if _, err := a.fb.Request(context.Background(), 1, id, "A"); !errors.Is(err, feedback.ErrClosed) {
+		t.Errorf("request after close: %v", err)
+	}
+}
+
+func TestLateSuggestionDoesNotOverrideChosenCategory(t *testing.T) {
+	a := newApp(t)
+	release := make(chan struct{})
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		<-release
+		return fakeCoach(req)
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	a.do("POST", "/api/entries", map[string]any{"kind": "text", "title": "금리", "text": article}, &out)
+	var cat struct {
+		ID int64 `json:"id"`
+	}
+	a.do("POST", "/api/categories", map[string]string{"name": "직접 고름"}, &cat)
+	a.do("PATCH", fmt.Sprintf("/api/entries/%d", out.ID), map[string]any{"category_id": cat.ID}, nil)
+	close(release)
+	a.fb.Wait()
+	var stored sql.NullString
+	a.store.DB.QueryRow(`SELECT suggested_category FROM entries WHERE id = ?`, out.ID).Scan(&stored)
+	if stored.Valid {
+		t.Errorf("late suggestion stored: %q", stored.String)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeClaude writes a script that prints out and records its arguments and stdin.
@@ -56,5 +57,21 @@ func TestCLIRefusalAndErrors(t *testing.T) {
 	bin, _ = fakeClaude(t, `not json`)
 	if _, err := NewCLI(bin, "", "", 1).Run(context.Background(), Request{Schema: []byte(`{}`)}); err == nil {
 		t.Errorf("garbage accepted")
+	}
+}
+
+// On cancel the whole process group goes, including children holding stdout.
+func TestCLICancelKillsChildren(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "claude")
+	os.WriteFile(bin, []byte("#!/bin/sh\nsleep 60 &\nsleep 60\n"), 0o700)
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := NewCLI(bin, "", "", 1).Run(ctx, Request{Schema: []byte(`{}`)}); err == nil {
+		t.Fatal("no error")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("took %s: a child kept the pipe open", took)
 	}
 }

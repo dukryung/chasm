@@ -94,13 +94,19 @@ function Editor({
   const fields = [intent, purpose, reflection];
   const failed = fields.find((f) => f.state === "failed" || f.state === "retrying");
   const busy = fields.some((f) => f.state === "saving" || f.state === "dirty");
+  // Feedback waits for the text to be saved: no requests while a save is pending or failed.
+  const unsaved = busy || fields.some((f) => f.state === "failed" || f.state === "retrying");
 
   // Feedback reads the saved text, so it waits until every field is saved.
   async function ask(stage: "A" | "B") {
     setAsking(true);
     setAskError("");
     try {
-      await Promise.all(fields.map((f) => f.flush()));
+      const saved = await Promise.all(fields.map((f) => f.settle()));
+      if (saved.includes(false)) {
+        setAskError("글이 저장되지 않아 피드백을 요청하지 않았어요. 저장된 뒤에 다시 눌러 주세요.");
+        return;
+      }
       await feedback.request(stage);
     } catch (e) {
       setAskError(e instanceof ApiError ? e.message : "요청하지 못했습니다");
@@ -306,7 +312,7 @@ function Editor({
             <FeedbackAView
               fb={fbA}
               stale={staleFields(fbA, current, ["intent", "purpose"])}
-              busy={asking || busy}
+              busy={asking || unsaved}
               onRerun={() => ask("A")}
             />
           ) : (
@@ -314,7 +320,7 @@ function Editor({
               stage="A"
               fb={fbA}
               ready={firstDone}
-              busy={asking || busy}
+              busy={asking || unsaved}
               hint={
                 firstDone
                   ? "AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다."
@@ -342,7 +348,7 @@ function Editor({
               <FeedbackBView
                 fb={fbB}
                 stale={staleFields(fbB, current, ["intent", "purpose", "reflection"])}
-                busy={asking || busy}
+                busy={asking || unsaved}
                 onRerun={() => ask("B")}
               />
             ) : (
@@ -350,7 +356,7 @@ function Editor({
                 stage="B"
                 fb={fbB}
                 ready={aSeen && reflection.value.trim() !== ""}
-                busy={asking || busy}
+                busy={asking || unsaved}
                 hint={
                   aSeen
                     ? "③을 쓰면 주장·근거·숨은 전제를 나누고, 예전 글의 생각과 어긋나는 곳을 찾아 줍니다."

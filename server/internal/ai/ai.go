@@ -162,14 +162,13 @@ func (c *CLI) Run(ctx context.Context, req Request) (*Result, error) {
 
 	var out cliOutput
 	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
-		}
+		// stderr is the CLI's own message (e.g. not logged in); stdout may hold the model's
+		// answer, which can quote the user's writing, so only its size is reported.
+		msg := clip(strings.TrimSpace(stderr.String()), 300)
 		if runErr != nil {
-			return nil, fmt.Errorf("claude 실행 실패: %v: %s", runErr, clip(msg, 300))
+			return nil, fmt.Errorf("claude 실행 실패: %v: %s", runErr, msg)
 		}
-		return nil, fmt.Errorf("claude 출력을 읽지 못했습니다: %s", clip(msg, 300))
+		return nil, fmt.Errorf("claude 출력을 읽지 못했습니다 (%d바이트): %s", stdout.Len(), msg)
 	}
 	if out.StopReason == "refusal" {
 		return nil, ErrRefused
@@ -202,7 +201,9 @@ func clip(s string, n int) string {
 
 // Fake answers from a function; for tests.
 type Fake struct {
-	Fn    func(req Request) (any, error)
+	Fn func(req Request) (any, error)
+	// FnCtx, if set, is used instead of Fn and sees the call's context.
+	FnCtx func(ctx context.Context, req Request) (any, error)
 	mu    sync.Mutex
 	calls []Request
 }
@@ -214,11 +215,17 @@ func (f *Fake) Calls() []Request {
 	return append([]Request(nil), f.calls...)
 }
 
-func (f *Fake) Run(_ context.Context, req Request) (*Result, error) {
+func (f *Fake) Run(ctx context.Context, req Request) (*Result, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, req)
 	f.mu.Unlock()
-	v, err := f.Fn(req)
+	var v any
+	var err error
+	if f.FnCtx != nil {
+		v, err = f.FnCtx(ctx, req)
+	} else {
+		v, err = f.Fn(req)
+	}
 	if err != nil {
 		return nil, err
 	}
