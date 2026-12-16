@@ -16,6 +16,8 @@ import (
 
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
+	"github.com/dukryung/chasm/server/internal/source"
+	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
 
 func newTestServer(t *testing.T, webDir string) (*httptest.Server, *auth.Store) {
@@ -26,7 +28,8 @@ func newTestServer(t *testing.T, webDir string) (*httptest.Server, *auth.Store) 
 	}
 	t.Cleanup(func() { conn.Close() })
 	store := &auth.Store{DB: conn}
-	ts := httptest.NewServer((&Server{Auth: store, WebDir: webDir}).Handler())
+	ts := httptest.NewServer((&Server{Auth: store, Store: &storepkg.Store{DB: conn},
+		Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: t.TempDir(), WebDir: webDir}).Handler())
 	t.Cleanup(ts.Close)
 	return ts, store
 }

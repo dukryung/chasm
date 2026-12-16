@@ -24,7 +24,8 @@ cd server && go run ./cmd/chasm serve        # ../web/dist 를 함께 서빙
 | 환경 변수 | 기본값 | 뜻 |
 |---|---|---|
 | `CHASM_ADDR` | `127.0.0.1:8080` | 여는 주소. 로컬 전용이 기본 |
-| `CHASM_DB` | `data/chasm.db` | SQLite 파일 (`server/` 기준) |
+| `CHASM_DATA` | `data` | DB 와 올린 PDF(`files/`)를 두는 폴더 (`server/` 기준) |
+| `CHASM_DB` | `$CHASM_DATA/chasm.db` | SQLite 파일 |
 | `CHASM_WEB_DIR` | `../web/dist` (있으면) | 빌드된 웹 |
 | `CHASM_HOSTS` | (없음) | 로컬 주소 외에 더 응답할 호스트 이름, 쉼표로 구분. 로컬(127.0.0.1·localhost·::1)은 늘 허용 (DNS rebinding 방어) |
 

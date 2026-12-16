@@ -1,0 +1,471 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
+import { KindBadge, minutes, shortDate } from "../components/bits";
+import { useAutosave } from "../useAutosave";
+
+export function EntryPage() {
+  const id = Number(useParams().id);
+  const [entry, setEntry] = useState<Entry | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setEntry(null);
+    api
+      .entry(id)
+      .then(setEntry)
+      .catch((e) => setError(e instanceof ApiError ? e.message : "불러오지 못했습니다"));
+    api
+      .categories()
+      .then(setCategories)
+      .catch(() => undefined);
+  }, [id]);
+
+  if (error)
+    return (
+      <p role="alert" style={{ color: "var(--red)" }}>
+        {error} · <Link to="/">라이브러리로</Link>
+      </p>
+    );
+  if (!entry) return null;
+  return <Editor key={entry.id} entry={entry} categories={categories} />;
+}
+
+function Editor({ entry, categories }: { entry: Entry; categories: Category[] }) {
+  const navigate = useNavigate();
+  const intent = useAutosave(entry.id, "intent", entry.texts.intent);
+  const purpose = useAutosave(entry.id, "purpose", entry.texts.purpose);
+  const reflection = useAutosave(entry.id, "reflection", entry.texts.reflection);
+  const [category, setCategory] = useState<number | null>(entry.category_id);
+
+  // Until feedback A arrives (M2), ③ opens once ① and ② are written.
+  const firstDone = intent.value.trim() !== "" && purpose.value.trim() !== "";
+  const thirdOpen = firstDone || reflection.value.trim() !== "";
+
+  async function remove() {
+    if (!window.confirm("이 글과 ①②③ 기록을 모두 지울까요?")) return;
+    try {
+      await api.deleteEntry(entry.id);
+    } catch (e) {
+      window.alert(e instanceof ApiError ? e.message : "지우지 못했습니다");
+      return;
+    }
+    [intent, purpose, reflection].forEach((f) => f.discard());
+    navigate("/");
+  }
+
+  const fields = [intent, purpose, reflection];
+  const failed = fields.find((f) => f.state === "failed" || f.state === "retrying");
+  const busy = fields.some((f) => f.state === "saving" || f.state === "dirty");
+  const status = failed
+    ? failed.state === "failed"
+      ? `저장 안 됨 · ${failed.error}`
+      : "저장 실패 · 다시 시도 중"
+    : busy
+      ? "저장 중…"
+      : fields.some((f) => f.state === "saved")
+        ? "자동 저장됨"
+        : "";
+
+  return (
+    <>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <Link to="/" style={{ fontSize: 14, color: "var(--muted)" }}>
+          라이브러리
+        </Link>
+        <span style={{ color: "var(--border-strong)" }}>/</span>
+        <span
+          style={{
+            fontSize: 14,
+            color: "var(--fg-2)",
+            maxWidth: 420,
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          {entry.title}
+        </span>
+        <div style={{ flex: 1 }} />
+        <span
+          aria-live="polite"
+          style={{
+            fontFamily: "var(--mono)",
+            fontSize: 12,
+            color: failed ? "var(--red)" : "var(--muted)",
+          }}
+        >
+          {status}
+        </span>
+        <select
+          aria-label="카테고리"
+          value={category ?? ""}
+          onChange={async (e) => {
+            const v = e.target.value ? Number(e.target.value) : null;
+            setCategory(v);
+            await api.setCategory(entry.id, v).catch(() => setCategory(entry.category_id));
+          }}
+          style={{
+            height: 32,
+            padding: "0 8px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--bg)",
+            color: "var(--fg-2)",
+            fontSize: 13,
+          }}
+        >
+          <option value="">카테고리 없음</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <button className="btn" style={{ height: 32, fontSize: 13 }} onClick={remove}>
+          삭제
+        </button>
+      </div>
+
+      <ol
+        aria-label="진행 단계"
+        style={{
+          margin: "20px 0 0",
+          padding: 0,
+          listStyle: "none",
+          display: "flex",
+          gap: 8,
+          flexWrap: "wrap",
+          fontSize: 13,
+        }}
+      >
+        <Step done={intent.value.trim() !== ""}>① 화자의 의도</Step>
+        <Step done={purpose.value.trim() !== ""}>② 나의 목적</Step>
+        <Step done={entry.status !== "draft"}>피드백 A</Step>
+        <Step done={reflection.value.trim() !== ""}>③ 나의 생각</Step>
+        <Step done={entry.status === "b_done"}>피드백 B</Step>
+      </ol>
+
+      <div
+        style={{
+          marginTop: 24,
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 32,
+          alignItems: "flex-start",
+        }}
+      >
+        <Source entry={entry} />
+
+        <section
+          aria-label="나의 기록"
+          style={{
+            flex: "1 1 480px",
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 24,
+          }}
+        >
+          <FieldEditor
+            entryId={entry.id}
+            field="intent"
+            label="① 화자가 말하려는 것"
+            hint="AI 의 해석을 보기 전에, 내가 읽은 대로 먼저 적어요."
+            rows={6}
+            {...intent}
+          />
+          <FieldEditor
+            entryId={entry.id}
+            field="purpose"
+            label="② 이 글에서 얻고 싶은 것"
+            hint="무엇을 확인하거나 배우고 싶은지, 왜 이 글을 골랐는지."
+            rows={5}
+            {...purpose}
+          />
+
+          <Locked title="피드백 A 는 다음 단계(M2)에서 열립니다">
+            ①과 ②를 쓰면 AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다. 그전까지
+            AI 의 해석은 보이지 않아요.
+          </Locked>
+
+          {thirdOpen ? (
+            <FieldEditor
+              entryId={entry.id}
+              field="reflection"
+              label="③ 나의 생각"
+              hint="읽고 난 뒤의 생각. 동의하지 않는 부분은 왜 그런지 적어 주세요."
+              rows={10}
+              {...reflection}
+            />
+          ) : (
+            <Locked title="③ 나의 생각">①과 ②를 먼저 쓰면 열립니다.</Locked>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Step({ done, children }: { done: boolean; children: ReactNode }) {
+  return (
+    <li
+      style={{
+        padding: "6px 12px",
+        borderRadius: 999,
+        ...(done
+          ? { background: "var(--fg)", color: "var(--bg)" }
+          : { border: "1px dashed var(--border-strong)", color: "var(--muted)" }),
+      }}
+    >
+      {children}
+    </li>
+  );
+}
+
+function Source({ entry }: { entry: Entry }) {
+  const paras = entry.text ? entry.text.split(/\n{2,}/) : [];
+  const runes = [...entry.text].length;
+  const meta =
+    entry.kind === "url"
+      ? entry.site
+      : entry.kind === "pdf"
+        ? `PDF · ${entry.pages ?? "?"}쪽`
+        : "붙여넣기";
+  return (
+    <article
+      aria-label="원문"
+      className="card"
+      style={{ flex: "1 1 460px", minWidth: 0, position: "sticky", top: 24 }}
+    >
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 12,
+          padding: "12px 20px",
+          borderBottom: "1px solid var(--border)",
+        }}
+      >
+        <span
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: 12,
+            color: "var(--muted)",
+            fontFamily: "var(--mono)",
+          }}
+        >
+          <KindBadge kind={entry.kind} /> {meta} · {runes.toLocaleString()}자 · 약 {minutes(runes)}
+          분 · {shortDate(entry.created_at)}
+        </span>
+        {entry.kind === "url" && entry.url && (
+          <a
+            href={entry.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            style={{ fontSize: 13, color: "var(--blue)" }}
+          >
+            원본 열기 ↗
+          </a>
+        )}
+        {entry.has_file && (
+          <a
+            href={`/api/entries/${entry.id}/file`}
+            target="_blank"
+            rel="noreferrer"
+            style={{ fontSize: 13, color: "var(--blue)" }}
+          >
+            PDF 열기 ↗
+          </a>
+        )}
+      </div>
+      <div style={{ padding: "24px 28px", maxHeight: "70vh", overflowY: "auto" }}>
+        <h2
+          style={{
+            margin: 0,
+            fontSize: 22,
+            fontWeight: 600,
+            letterSpacing: "-0.02em",
+            lineHeight: 1.35,
+          }}
+        >
+          {entry.title}
+        </h2>
+        {paras.length === 0 ? (
+          <p style={{ marginTop: 16, color: "var(--fg-2)", fontSize: 14, lineHeight: 1.7 }}>
+            이 PDF 에서는 텍스트를 뽑지 못했어요 (스캔본이거나 글꼴 문제). 위의 "PDF 열기"로 원본을
+            보며 쓰세요. AI 는 PDF 를 그대로 읽습니다.
+          </p>
+        ) : (
+          paras.map((p, i) => (
+            <p
+              key={i}
+              style={{
+                margin: "16px 0 0",
+                fontSize: 15,
+                lineHeight: 1.85,
+                color: "var(--fg-2)",
+                whiteSpace: "pre-wrap",
+              }}
+            >
+              {p}
+            </p>
+          ))
+        )}
+      </div>
+    </article>
+  );
+}
+
+function FieldEditor({
+  entryId,
+  field,
+  label,
+  hint,
+  rows,
+  value,
+  change,
+  version,
+  flush,
+}: {
+  entryId: number;
+  field: Field;
+  label: string;
+  hint: string;
+  rows: number;
+  value: string;
+  change: (v: string) => void;
+  version: number;
+  flush: () => void;
+}) {
+  const [history, setHistory] = useState<Text[] | null>(null);
+  const id = `field-${field}`;
+  return (
+    <div>
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "baseline",
+          gap: 12,
+        }}
+      >
+        <label htmlFor={id} style={{ fontSize: 18, fontWeight: 600, letterSpacing: "-0.01em" }}>
+          {label}
+        </label>
+        <span
+          style={{
+            display: "flex",
+            gap: 12,
+            alignItems: "baseline",
+            fontFamily: "var(--mono)",
+            fontSize: 12,
+            color: "var(--muted)",
+          }}
+        >
+          {[...value].length}자
+          {version > 1 && (
+            <button
+              type="button"
+              onClick={async () => setHistory(history ? null : await api.versions(entryId, field))}
+              style={{
+                border: 0,
+                background: "none",
+                padding: 0,
+                color: "var(--blue)",
+                font: "inherit",
+                cursor: "pointer",
+              }}
+              aria-expanded={history !== null}
+            >
+              버전 {version} · 기록
+            </button>
+          )}
+        </span>
+      </div>
+      <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--muted)" }}>{hint}</p>
+      <textarea
+        id={id}
+        rows={rows}
+        value={value}
+        onChange={(e) => change(e.target.value)}
+        onBlur={flush}
+        style={{
+          marginTop: 12,
+          width: "100%",
+          padding: 14,
+          border: "1px solid var(--border-strong)",
+          borderRadius: 8,
+          fontSize: 15,
+          lineHeight: 1.7,
+          resize: "vertical",
+        }}
+      />
+      {history && (
+        <div
+          className="card rise"
+          style={{ marginTop: 8, padding: 16, display: "flex", flexDirection: "column", gap: 12 }}
+        >
+          {history.map((t) => (
+            <div key={t.version}>
+              <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)" }}>
+                버전 {t.version} · {new Date(t.updated_at).toLocaleString()}
+              </div>
+              <p
+                style={{
+                  margin: "4px 0 0",
+                  fontSize: 14,
+                  lineHeight: 1.6,
+                  color: "var(--fg-2)",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {t.body || "(비어 있음)"}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Locked({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 14,
+        padding: "16px 18px",
+        border: "1px dashed var(--border-strong)",
+        borderRadius: 8,
+        background: "var(--surface)",
+      }}
+    >
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style={{ flex: "none" }}>
+        <rect
+          x="4"
+          y="9"
+          width="12"
+          height="8"
+          rx="1.5"
+          fill="none"
+          stroke="var(--muted)"
+          strokeWidth="1.5"
+        />
+        <path d="M7 9V6.5a3 3 0 0 1 6 0V9" fill="none" stroke="var(--muted)" strokeWidth="1.5" />
+      </svg>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 500 }}>{title}</div>
+        <div style={{ marginTop: 2, fontSize: 13, color: "var(--muted)", lineHeight: 1.6 }}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}

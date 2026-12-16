@@ -3,7 +3,8 @@
 //	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
 //	chasm set-password   set or change the login password (asks twice, no echo)
 //
-// Settings come from the environment: CHASM_ADDR, CHASM_DB (default data/chasm.db),
+// Settings come from the environment: CHASM_ADDR, CHASM_DATA (default data: database and
+// uploaded PDFs), CHASM_DB (default $CHASM_DATA/chasm.db),
 // CHASM_WEB_DIR (default ../web/dist when it exists), CHASM_HOSTS (comma-separated host names to
 // answer to besides 127.0.0.1, localhost and ::1).
 package main
@@ -28,6 +29,8 @@ import (
 	"github.com/dukryung/chasm/server/internal/api"
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
+	"github.com/dukryung/chasm/server/internal/source"
+	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
 
 func main() {
@@ -57,8 +60,10 @@ func env(key, def string) string {
 	return def
 }
 
+func dataDir() string { return env("CHASM_DATA", "data") }
+
 func openDB(ctx context.Context) (*auth.Store, func(), error) {
-	path := env("CHASM_DB", filepath.Join("data", "chasm.db"))
+	path := env("CHASM_DB", filepath.Join(dataDir(), "chasm.db"))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -94,7 +99,8 @@ func serve() error {
 		log.Warn("비밀번호가 없습니다. 먼저 `go run ./cmd/chasm set-password` 를 실행하세요")
 	}
 
-	s := &api.Server{Auth: store, WebDir: webDir, Log: log}
+	s := &api.Server{Auth: store, Store: &storepkg.Store{DB: store.DB}, Fetcher: &source.Fetcher{},
+		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")
 	}

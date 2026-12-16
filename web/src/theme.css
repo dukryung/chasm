@@ -101,6 +101,12 @@ textarea {
 .card:hover {
   border-color: #3a3a3a;
 }
+.row {
+  transition: background-color 0.15s;
+}
+.row:hover {
+  background: var(--surface);
+}
 .label {
   font-family: var(--mono);
   font-size: 12px;
