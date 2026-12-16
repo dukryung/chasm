@@ -17,12 +17,17 @@ import (
 	"time"
 
 	"github.com/dukryung/chasm/server/internal/auth"
+	"github.com/dukryung/chasm/server/internal/source"
+	"github.com/dukryung/chasm/server/internal/store"
 )
 
 type Server struct {
-	Auth   *auth.Store
-	WebDir string // built web app (web/dist); empty = API only
-	Secure bool   // mark cookies Secure (set when served over HTTPS)
+	Auth    *auth.Store
+	Store   *store.Store
+	Fetcher *source.Fetcher
+	DataDir string // uploaded PDFs live under DataDir/files
+	WebDir  string // built web app (web/dist); empty = API only
+	Secure  bool   // mark cookies Secure (set when served over HTTPS)
 	// Extra host names the server answers to, besides 127.0.0.1, localhost and ::1 (always allowed).
 	// Checking Host blocks DNS rebinding, where a web page renames itself to 127.0.0.1.
 	AllowedHosts []string
@@ -40,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.Handle("GET /api/me", s.requireUser(http.HandlerFunc(s.me)))
+	s.routeEntries(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "없는 API 입니다")
 	})
@@ -70,12 +76,25 @@ func (s *Server) guardHost(next http.Handler) http.Handler {
 }
 
 // guardOrigin rejects state-changing requests from other sites (CSRF): they must send JSON and,
-// when the browser sends Origin, come from the same host.
+// when the browser sends Origin, come from the same host. A file upload (multipart, which any
+// site's form can send) must also carry a same-host Origin.
 func (s *Server) guardOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A cross-site form or simple request can only GET or POST; PUT, PATCH and DELETE from another
+		// site need a CORS preflight, which this server never grants. POST must be JSON (or an upload);
+		// every write must come from this host when Origin is sent.
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/") {
-			if ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ct != "application/json" {
+			ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if r.Method == http.MethodDelete && r.ContentLength <= 0 {
+				ct = "application/json"
+			}
+			upload := ct == "multipart/form-data" && r.URL.Path == "/api/entries/pdf"
+			if ct != "application/json" && !upload {
 				writeError(w, http.StatusUnsupportedMediaType, "JSON 으로 보내야 합니다")
+				return
+			}
+			if upload && r.Header.Get("Origin") == "" {
+				writeError(w, http.StatusForbidden, "업로드에는 Origin 이 필요합니다")
 				return
 			}
 			if o := r.Header.Get("Origin"); o != "" {

@@ -9,13 +9,19 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
-    headers: method === "GET" ? undefined : { "Content-Type": "application/json" },
-    body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
+  return parse<T>(res);
+}
+
+async function parse<T>(res: Response): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? `요청 실패 (${res.status})`);
@@ -23,9 +29,77 @@ async function request<T>(method: "GET" | "POST", path: string, body?: unknown):
   return data as T;
 }
 
+export type Field = "intent" | "purpose" | "reflection";
+
+export type Category = { id: number; name: string; entries: number };
+
+export type EntrySummary = {
+  id: number;
+  title: string;
+  kind: "url" | "text" | "pdf";
+  site: string;
+  pages?: number;
+  category_id: number | null;
+  category: string | null;
+  status: "draft" | "a_done" | "b_done";
+  filled: Field[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type Text = { field: Field; body: string; version: number; updated_at: string };
+
+export type Entry = EntrySummary & {
+  url?: string;
+  text: string;
+  has_file: boolean;
+  texts: Partial<Record<Field, Text>>;
+};
+
+export type Preview = {
+  title: string;
+  text: string;
+  url: string;
+  site: string;
+  runes: number;
+  existing_entry_id?: number;
+};
+
+type Created = { id: number; existing_entry_id: number };
+
 export const api = {
   health: () => request<{ ok: boolean; password_set: boolean }>("GET", "/api/health"),
   me: () => request<{ user_id: number }>("GET", "/api/me"),
   login: (password: string) => request<{ ok: true }>("POST", "/api/login", { password }),
-  logout: () => request<{ ok: true }>("POST", "/api/logout"),
+  logout: () => request<{ ok: true }>("POST", "/api/logout", {}),
+
+  categories: () => request<Category[]>("GET", "/api/categories"),
+  createCategory: (name: string) => request<Category>("POST", "/api/categories", { name }),
+
+  entries: (category?: number) =>
+    request<EntrySummary[]>("GET", category ? `/api/entries?category=${category}` : "/api/entries"),
+  entry: (id: number) => request<Entry>("GET", `/api/entries/${id}`),
+  fetchPreview: (url: string) => request<Preview>("POST", "/api/fetch", { url }),
+  createFromURL: (url: string, category_id: number | null) =>
+    request<Created>("POST", "/api/entries", { kind: "url", url, category_id }),
+  createFromText: (title: string, text: string, category_id: number | null) =>
+    request<Created>("POST", "/api/entries", { kind: "text", title, text, category_id }),
+  createFromPDF: async (file: File, category_id: number | null) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (category_id) form.append("category_id", String(category_id));
+    const res = await fetch("/api/entries/pdf", {
+      method: "POST",
+      body: form,
+      credentials: "same-origin",
+    });
+    return parse<Created>(res);
+  },
+  setCategory: (id: number, category_id: number | null) =>
+    request<{ ok: true }>("PATCH", `/api/entries/${id}`, { category_id }),
+  deleteEntry: (id: number) => request<{ ok: true }>("DELETE", `/api/entries/${id}`),
+  saveText: (id: number, field: Field, body: string) =>
+    request<Text>("PUT", `/api/entries/${id}/texts/${field}`, { body }),
+  versions: (id: number, field: Field) =>
+    request<Text[]>("GET", `/api/entries/${id}/texts/${field}/versions`),
 };

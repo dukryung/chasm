@@ -3,7 +3,9 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./api";
 import { AppShell } from "./components/AppShell";
 import { Login } from "./pages/Login";
+import { EntryPage } from "./pages/EntryPage";
 import { Library, Patterns } from "./pages/Library";
+import { NewEntry } from "./pages/NewEntry";
 
 type Auth = "checking" | "in" | "out";
 
@@ -35,6 +37,8 @@ export function App() {
     <AppShell onLogout={logout}>
       <Routes>
         <Route path="/" element={<Library />} />
+        <Route path="/new" element={<NewEntry />} />
+        <Route path="/entries/:id" element={<EntryPage />} />
         <Route path="/patterns" element={<Patterns />} />
         <Route path="/login" element={<Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />

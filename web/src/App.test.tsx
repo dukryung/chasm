@@ -4,21 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { infinityPath } from "./components/InfinityLogo";
-
-type Reply = { status: number; body: unknown };
-
-/** Fake server: answers by "METHOD path", in order for repeated calls. */
-function mockFetch(routes: Record<string, Reply | Reply[]>) {
-  const fn = vi.fn(async (path: string, init?: RequestInit) => {
-    const key = `${init?.method ?? "GET"} ${path}`;
-    const r = routes[key];
-    const reply = Array.isArray(r) ? r.shift() : r;
-    if (!reply) throw new Error(`unexpected ${key}`);
-    return new Response(JSON.stringify(reply.body), { status: reply.status });
-  });
-  vi.stubGlobal("fetch", fn);
-  return fn;
-}
+import { mockFetch } from "./testutil";
 
 afterEach(() => vi.unstubAllGlobals());
 
