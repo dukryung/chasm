@@ -3,9 +3,9 @@
 아직 코드가 없는 새 프로젝트다. 스택·구조가 정해지면 이 파일에 코드만 봐서는 모르는 규칙만 덧붙인다.
 
 ## 브랜치·병합
-- 작업 브랜치는 `dev` 에서 따고 PR 도 `dev` 로 연다. `main`·`dev` 에 직접 push 하지 않는다 (guard 가 막음).
+- 작업 브랜치는 `main` 에서 따고 PR 도 `main` 으로 연다. `main`·`dev` 에 직접 push 하지 않는다 (guard 가 막음).
 - 커밋·push 는 요청받았을 때만. `git add` 는 파일 이름으로 (`-A`·`.` 쓰지 않음).
-- push 전에 reviewer 서브에이전트로 `origin/dev` 기준 검토하고, 위험도를 PR 설명에 쓴다.
+- push 전에 reviewer 서브에이전트로 `origin/main` 기준 검토하고, 위험도를 PR 설명에 쓴다.
 
 ## 하네스 (claude-harness)
 - `.claude/hooks`·`.claude/dashboard`·`.claude/retro/retro.py`·`.claude/commands/retro.md` 는 키트 복사본이다.
