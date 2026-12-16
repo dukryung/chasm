@@ -146,14 +146,17 @@ def target_ref(root):
 
 
 def merged_at(root, ref, k):
-    """When the LOG.md line with key k reached ref (first-parent: the merge, not the work commit),
-    or None if it has not (the fix is still waiting in a merge/pull request)."""
-    out = git(root, "log", "--first-parent", "--format=%cI", "-S", "[%s]" % k, ref, "--", ".claude/retro/LOG.md")
+    """When the latest fix line for key k ("- [k] ...", not a "조치 안 함" line) reached ref, or None
+    if it has not (the fix is still waiting in a merge/pull request). First-parent with -m: the
+    merge commit's own diff counts, so its time is the merge, not the work commit (git < 2.31 needs
+    -m for that). With fast-forward merges the work commit's time is used (a known limit)."""
+    out = git(root, "log", "--first-parent", "-m", "--format=%cI", "-G", r"^- \[%s\]" % re.escape(k).replace(":", "[:]"),
+              ref, "--", ".claude/retro/LOG.md")
     lines = [l for l in (out or "").splitlines() if l.strip()]
     if not lines:
         return None
     try:
-        return datetime.fromisoformat(lines[-1].strip().replace("Z", "+00:00")).astimezone(UTC)
+        return datetime.fromisoformat(lines[0].strip().replace("Z", "+00:00")).astimezone(UTC)
     except ValueError:
         return None
 
@@ -494,6 +497,8 @@ def main():
                 old = set(json.load(fh).get("keys", []))
         except (OSError, ValueError):
             pass
+        # Left alone on purpose ("조치 안 함"): in the report, not in notices.
+        cands = [c for c in cands if not c.get("dismissed")]
         keys = [c["key"] for c in cands]
         high = sum(c["priority"] == "high" for c in cands)
         new = len([k for k in keys if k not in old])
