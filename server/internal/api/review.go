@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 )
 
@@ -14,6 +15,41 @@ func (s *Server) routeReview(mux *http.ServeMux) {
 	h("GET /api/patterns", s.patternStats)
 	h("POST /api/patterns", s.addPattern)
 	h("GET /api/patterns/{key}/findings", s.patternFindings)
+	h("GET /api/plan", s.getPlan)
+	h("POST /api/plan", s.requestPlan)
+}
+
+func (s *Server) getPlan(w http.ResponseWriter, r *http.Request) {
+	if s.Plan == nil {
+		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
+		return
+	}
+	st, err := s.Plan.Get(r.Context(), UserID(r))
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) requestPlan(w http.ResponseWriter, r *http.Request) {
+	if s.Plan == nil {
+		writeError(w, http.StatusNotFound, "찾을 수 없습니다")
+		return
+	}
+	id, err := s.Plan.Request(r.Context(), UserID(r))
+	switch {
+	case errors.Is(err, plan.ErrNotReady), errors.Is(err, plan.ErrRunning):
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	case errors.Is(err, plan.ErrClosed):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	case err != nil:
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": id})
 }
 
 // categoryParam reads ?category=: an id, "none" (-1) or nothing (0 = all).

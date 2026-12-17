@@ -20,6 +20,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
@@ -33,6 +34,7 @@ type app struct {
 	store *storepkg.Store
 	data  string
 	fb    *feedback.Service
+	plan  *plan.Service
 	ai    *ai.Fake
 }
 
@@ -56,10 +58,15 @@ func newApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	t.Cleanup(fb.Close)
+	pl := &plan.Service{DB: conn, AI: fake, Review: rv}
+	if err := pl.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pl.Close)
 	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data,
-		Feedback: fb, Review: rv}).Handler())
+		Feedback: fb, Review: rv, Plan: pl}).Handler())
 	t.Cleanup(ts.Close)
-	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, ai: fake}
+	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, plan: pl, ai: fake}
 	if code := ap.do("POST", "/api/login", map[string]string{"username": "owner", "password": "correct horse"}, nil); code != 200 {
 		t.Fatalf("login %d", code)
 	}

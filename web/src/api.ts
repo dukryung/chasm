@@ -134,6 +134,37 @@ export type Finding = {
 
 export type FindingStatus = "proposed" | "accepted" | "rejected";
 
+export type DrillWhen = "before" | "reading" | "after" | "anytime";
+
+export type PracticePlanResult = {
+  overview: string;
+  focus: string;
+  patterns: {
+    pattern: string;
+    name: string;
+    why: string;
+    my_quote: string;
+    drills: { title: string; how: string; when: DrillWhen }[];
+    check_question: string;
+  }[];
+  routine: string[];
+};
+
+export type PracticePlan = {
+  id: number;
+  status: "running" | "done" | "failed";
+  error?: string;
+  findings: number;
+  model?: string;
+  effort?: string;
+  duration_ms?: number;
+  created_at: string;
+  finished_at?: string;
+  result?: PracticePlanResult;
+};
+
+export type PlanState = { plan: PracticePlan | null; findings: number };
+
 export type PatternStat = {
   key: string;
   name: string;
@@ -242,6 +273,8 @@ export const api = {
       "GET",
       category ? `/api/patterns?category=${category}` : "/api/patterns",
     ),
+  plan: () => request<PlanState>("GET", "/api/plan"),
+  requestPlan: () => request<{ id: number }>("POST", "/api/plan", {}),
   patternFindings: (key: string, category?: number) =>
     request<PatternFinding[]>(
       "GET",

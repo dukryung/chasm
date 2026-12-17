@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"io/fs"
 	"path/filepath"
 	"testing"
 )
@@ -23,8 +24,10 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if patterns != 15 {
 		t.Errorf("default patterns = %d, want 15", patterns)
 	}
-	if versions != 5 {
-		t.Errorf("schema_migrations rows = %d, want 5", versions)
+	// One row per migration file, however many there are.
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
+	if versions != len(files) || versions < 6 {
+		t.Errorf("schema_migrations rows = %d, want %d", versions, len(files))
 	}
 
 	// Reopening an existing file keeps data and applies nothing twice.
