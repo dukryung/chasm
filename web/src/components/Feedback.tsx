@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useHighlights } from "../highlight";
+import { ThoughtFlow } from "./ThoughtFlow";
 import {
   api,
   ApiError,
@@ -279,6 +281,8 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const again = recurrenceLabel(f.recurrence);
+  const { numberOf, showInSource } = useHighlights();
+  const n = numberOf(f.id);
 
   async function decide(next: FindingStatus, text = "") {
     setSaving(true);
@@ -297,6 +301,7 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
 
   return (
     <article
+      id={`finding-${f.id}`}
       aria-label={`지적: ${f.pattern_name}`}
       style={{
         padding: 14,
@@ -306,6 +311,20 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
       }}
     >
       <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+        {n !== undefined && (
+          <span
+            aria-hidden="true"
+            style={{
+              padding: "0 6px",
+              borderRadius: 999,
+              background: "var(--mark)",
+              color: "var(--bg)",
+              font: "600 11px/1.6 var(--mono)",
+            }}
+          >
+            {n}
+          </span>
+        )}
         <strong style={{ fontSize: 14 }}>{f.pattern_name}</strong>
         <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--muted)" }}>
           {FIELD_LABEL[f.field] ?? ""} · 확신 {Math.round(f.confidence * 100)}%
@@ -329,6 +348,23 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
       {f.quote_source && (
         <div style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
           원문{f.source_verified === null ? " (PDF · 위치 확인 못 함)" : ""}
+          {n !== undefined && (
+            <button
+              type="button"
+              onClick={() => showInSource(f.id)}
+              style={{
+                marginLeft: 8,
+                border: 0,
+                background: "none",
+                padding: 0,
+                color: "var(--mark)",
+                font: "inherit",
+                cursor: "pointer",
+              }}
+            >
+              원문에서 보기 ↗
+            </button>
+          )}
           <Quote>{f.quote_source}</Quote>
         </div>
       )}
@@ -556,33 +592,44 @@ export function FeedbackBView({
   return (
     <Card label="피드백 B" title="나의 생각, 구조로 보기">
       {stale && <Stale fields={stale} onRerun={onRerun} busy={busy} />}
-      <Block title="요약">{r.summary}</Block>
-      {r.claims.map((c, i) => (
-        <Block key={i} title={`주장 ${i + 1}`}>
-          <div style={{ color: "var(--fg)" }}>{c.claim}</div>
-          <Quote mine>{c.my_quote}</Quote>
-          {c.evidence.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              근거
-              <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
-                {c.evidence.map((e, j) => (
-                  <li key={j}>{e}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {c.hidden_premises.length > 0 && (
-            <div style={{ marginTop: 8 }}>
-              <span style={{ color: "var(--orange)" }}>숨은 전제</span>
-              <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
-                {c.hidden_premises.map((e, j) => (
-                  <li key={j}>{e}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </Block>
-      ))}
+      {r.claims.length > 0 ? (
+        <>
+          <ThoughtFlow fb={fb} />
+          <details style={{ marginTop: 16 }}>
+            <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--fg-2)" }}>
+              주장별로 자세히 (내 글의 인용 포함)
+            </summary>
+            {r.claims.map((c, i) => (
+              <Block key={i} title={`주장 ${i + 1}`}>
+                <div style={{ color: "var(--fg)" }}>{c.claim}</div>
+                <Quote mine>{c.my_quote}</Quote>
+                {c.evidence.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    근거
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                      {c.evidence.map((e, j) => (
+                        <li key={j}>{e}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {c.hidden_premises.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <span style={{ color: "var(--orange)" }}>숨은 전제</span>
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+                      {c.hidden_premises.map((e, j) => (
+                        <li key={j}>{e}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </Block>
+            ))}
+          </details>
+        </>
+      ) : (
+        <Block title="요약">{r.summary}</Block>
+      )}
       {r.gaps.length > 0 && (
         <Block title="논리의 빈틈">
           {r.gaps.map((g, i) => (
