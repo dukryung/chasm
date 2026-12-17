@@ -207,27 +207,66 @@ export function MobiusLogo({ size = 40, variant = "mark" }: Props) {
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = size;
     const h = Math.round(size * LOGO_RATIO);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (still) {
-      draw(ctx, w, h, frameAt(2.4, false), hero);
-      return;
-    }
+    const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    // The header mark is always on screen: it runs at 30 fps and stops when scrolled away.
+    const minGap = hero ? 0 : 1000 / 30;
     let raf = 0;
     let start = 0;
+    let last = 0;
+    let visible = true;
+    let dprQuery: MediaQueryList | undefined;
+
+    const size2x = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // Watch for the next change of pixel ratio (another monitor, zoom).
+      dprQuery?.removeEventListener("change", onDpr);
+      dprQuery = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      dprQuery?.addEventListener("change", onDpr);
+    };
     const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < minGap) return;
+      last = now;
       start ||= now;
       draw(ctx, w, h, frameAt((now - start) / 1000, hero), hero);
-      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const update = () => {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      if (motion?.matches) {
+        draw(ctx, w, h, frameAt(2.4, false), hero); // a still frame
+      } else if (visible) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    function onDpr() {
+      size2x();
+      if (motion?.matches || !visible) update();
+      // a running loop redraws on its next frame
+    }
+
+    size2x();
+    update();
+    motion?.addEventListener("change", update);
+    const io =
+      typeof IntersectionObserver === "undefined"
+        ? undefined
+        : new IntersectionObserver(([e]) => {
+            visible = e.isIntersecting;
+            update();
+          });
+    io?.observe(canvas);
+    return () => {
+      cancelAnimationFrame(raf);
+      motion?.removeEventListener("change", update);
+      dprQuery?.removeEventListener("change", onDpr);
+      io?.disconnect();
+    };
   }, [size, hero]);
 
   return (
