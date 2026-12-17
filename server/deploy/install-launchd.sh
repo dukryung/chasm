@@ -69,6 +69,11 @@ cat > "$PLIST" <<PLIST
 PLIST
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+# bootout returns before the old server has stopped; bootstrapping too early fails (error 5).
+for _ in $(seq 1 30); do
+  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
+  sleep 0.5
+done
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "chasm 을 백그라운드로 켰습니다: http://$ADDR  (로그: $LOG)"
 if [[ -n "$HOSTS" ]]; then
