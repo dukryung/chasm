@@ -68,8 +68,13 @@ export function Login({ onLogin }: { onLogin: () => void }) {
               animation: "glow 6s ease-in-out infinite",
             }}
           />
-          <div role="img" aria-label="chasm 로고" style={{ position: "relative" }}>
-            <MobiusLogo size={460} variant="hero" />
+          <div
+            role="img"
+            aria-label="chasm 로고"
+            // A little wider than the column: the logo keeps its full size on desktop and fits phones.
+            style={{ position: "relative", flexShrink: 0, width: "min(520px, calc(100vw - 48px))" }}
+          >
+            <MobiusLogo size={520} variant="hero" />
           </div>
         </div>
         <h1

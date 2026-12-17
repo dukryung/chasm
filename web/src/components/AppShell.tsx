@@ -33,7 +33,7 @@ export function AppShell({ children, onLogout }: { children: ReactNode; onLogout
               letterSpacing: "-0.02em",
             }}
           >
-            <MobiusLogo size={56} />
+            <MobiusLogo size={40} />
             chasm
           </Link>
           <nav style={{ display: "flex", gap: 24, fontSize: 14 }}>
