@@ -108,16 +108,20 @@ func tagged(tag, body string) string {
 }
 
 func promptA(m material, intent, purpose string) string {
-	return sourceBlock(m) + tagged("my_intent", intent) + tagged("my_purpose", purpose) + `
-과제: 피드백 A — 사용자는 AI 의 해석을 보기 전에 ①(화자가 말하려는 것)과 ②(이 글에서 얻고 싶은 것)를 썼다.
+	return sourceBlock(m) + tagged("my_purpose", purpose) + tagged("my_intent", intent) + `
+과제: 피드백 A — 사용자는 글을 읽기 전에(훑어보기만 하고) ①(이 글에서 얻고 싶은 것, my_purpose)을 쓰고,
+글을 읽은 뒤 AI 의 해석을 보기 전에 ②(화자가 말하려는 것, my_intent)를 자기 말로 요약했다.
 1. author_intent: 원문이 실제로 말하려는 것을 2~4문장으로. author_quotes 에 그 근거가 되는 원문 구절 1~3개.
-2. reading: 사용자의 ①을 원문과 비교한다. match 는 close/partial/different.
-   missed 는 ①이 놓친 원문의 중요한 점(source_quote 필수), added 는 원문에 없는데 ①이 덧붙인 판단(my_quote 필수).
-3. purpose: ②가 원문의 의도와 맞는지(fit/partial/misfit). 맞지 않더라도 그 목적으로 이 글을 읽는 것이 타당한지(valid)와
+2. reading: 사용자의 ②를 원문과 비교한다. match 는 close/partial/different.
+   missed 는 ②가 놓친 원문의 중요한 점(source_quote 필수), added 는 원문에 없는데 ②가 덧붙인 판단(my_quote 필수).
+   읽기 전에 정한 ①의 목적이 ②의 읽기를 끌고 갔다면 그것도 짚는다.
+3. purpose: ①이 원문의 의도와 맞는지(fit/partial/misfit). 읽기 전에 정한 목적이니 어긋나는 것 자체는 자연스럽다.
+   맞지 않더라도 그 목적으로 이 글을 읽는 것이 타당한지(valid)와
    그 이유(reasoning). 타당하지 않거나 목적의 방식에 문제가 있으면 problem 에 무엇이 왜 문제인지, suggestion 에 고친 목적의 예.
    문제가 없으면 problem·suggestion 은 빈 문자열.
-4. findings: ①② 에서 보이는 사고 패턴(최대 4개, 없으면 빈 배열). field 는 근거 문장이 있는 칸.
-5. next_focus: ③(나의 생각)을 쓰기 전에 생각해 볼 질문 하나.
+4. findings: ①② 에서 보이는 사고 패턴(최대 4개, 없으면 빈 배열). field 는 근거 문장이 있는 칸
+   (①은 purpose, ②는 intent).
+5. next_focus: ③(목적과 의도가 맞았는지, 감상과 생각)을 쓰기 전에 생각해 볼 질문 하나.
 `
 }
 
@@ -131,8 +135,8 @@ type pastEntry struct {
 func promptB(m material, intent, purpose, reflection, aSummary string, past []pastEntry) string {
 	var b strings.Builder
 	b.WriteString(sourceBlock(m))
-	b.WriteString(tagged("my_intent", intent))
 	b.WriteString(tagged("my_purpose", purpose))
+	b.WriteString(tagged("my_intent", intent))
 	b.WriteString(tagged("feedback_a_summary", aSummary))
 	b.WriteString(tagged("my_reflection", reflection))
 	if len(past) > 0 {
@@ -143,15 +147,25 @@ func promptB(m material, intent, purpose, reflection, aSummary string, past []pa
 		b.WriteString("</past_entries>\n")
 	}
 	b.WriteString(`
-과제: 피드백 B — 사용자가 피드백 A 를 본 뒤 ③(나의 생각)을 썼다. ③ 을 중심으로 본다.
+과제: 피드백 B — 마지막 피드백. 사용자는 ①(읽기 전에 정한 목적, my_purpose) → ②(읽은 뒤 요약한 화자의 의도, my_intent)
+→ 피드백 A → ③(목적과 의도가 맞았는지, 읽은 감상과 생각, my_reflection) 순서로 썼다. ③ 을 중심으로, ①②③ 전체의
+흐름을 본다.
 1. summary: ③ 의 논지를 한 문단으로 정리하고, 가장 중요한 빈틈 하나를 짚는다.
 2. claims: ③ 의 주장마다 근거(evidence)와 숨은 전제(hidden_premises). my_quote 는 그 주장이 쓰인 ③ 의 구절.
 3. gaps: 논리의 빈틈(my_quote 필수, point 에 왜 빈틈인지).
-4. drift: ③ 이 ①·② 와 어긋나는 곳(earlier_quote 는 ① 또는 ② 의 구절). 생각이 바뀐 것 자체는 괜찮다 — 바뀐 이유가 드러나는지 본다.
+4. drift: ③ 이 ①·② 와 어긋나는 곳(earlier_field 는 purpose(①) 또는 intent(②), earlier_quote 는 그 칸의 구절).
+   생각이 바뀐 것 자체는 괜찮다 — 바뀐 이유가 드러나는지 본다.
 5. past_conflicts: past_entries 의 예전 생각과 모순되는 곳(entry_id 는 past_entries 의 id, earlier_quote 는 그 글의 구절).
    없으면 빈 배열. question 은 "생각이 바뀐 건가요, 빠뜨린 건가요?" 처럼 사용자가 답할 질문.
 6. findings: ③(과 ①②)에서 보이는 사고 패턴(최대 4개).
-7. practice: 다음 글에서 해 볼 구체적인 연습 하나와 겨냥하는 pattern(없으면 빈 문자열).
+7. unconscious: 사용자가 의식하지 못한 채 따라간 생각의 흐름을 일어난 순서대로 2~5단계로. 예: 읽기 전 목적이
+   의도 요약에 스며듦 → 첫인상이 결론을 정함 → 결론에 맞는 근거만 남김. 단계마다 field(purpose/intent/reflection),
+   그 단계가 드러난 구절(my_quote), 그 밑에서 일어난 일(thought, 한두 문장). 드러난 흐름이 없으면 빈 배열.
+8. weaknesses: 부족한 점(최대 3개). point 에 무엇이 왜 부족한지, my_quote 에 그것이 드러난 구절.
+9. strengths: 이미 잘하고 있어 더 발전시킬 수 있는 점(최대 3개). point 에 무엇을 어떻게 더 키울지, my_quote 에 그 구절.
+10. practices: 다음 글을 읽을 때 해 볼 구체적인 연습 2~3개. title 은 짧은 이름, how 는 언제·어떻게 하는지
+    (예: "①을 쓴 뒤, 그 목적과 반대되는 결론이 나올 수 있는 문장을 원문에서 하나 찾아 ②에 함께 적는다"),
+    pattern 은 겨냥하는 사고 패턴 key(없으면 빈 문자열). weaknesses·unconscious 와 이어지게 고른다.
 `)
 	return b.String()
 }

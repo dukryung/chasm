@@ -172,18 +172,21 @@ test("thought flow: claims in order, drift and gaps on the claim they belong to"
         },
       ],
       past_conflicts: [],
-      practice: { text: "", pattern: "" },
+      unconscious: [],
+      weaknesses: [],
+      strengths: [],
+      practices: [],
     },
   };
   render(<ThoughtFlow fb={fb} />);
   const flow = screen.getByRole("figure", { name: "생각의 흐름도" });
   const text = flow.textContent ?? "";
-  expect(text.indexOf("① 내가 읽은 의도")).toBeLessThan(text.indexOf("② 나의 목적"));
+  expect(text.indexOf("① 나의 목적")).toBeLessThan(text.indexOf("② 내가 읽은 의도"));
   expect(text.indexOf("주장 1")).toBeLessThan(text.lastIndexOf("주장 2"));
   expect(text.lastIndexOf("주장 2")).toBeLessThan(text.indexOf("AI 정리"));
   expect(text).toContain("↓ 주장 2 에서 달라짐");
   const claim2 = within(flow).getByText("지금 사야 한다").closest("div")!.parentElement!;
-  expect(claim2).toHaveTextContent("② 와 어긋남 · 판단이 매수로 바뀜");
+  expect(claim2).toHaveTextContent("① 와 어긋남 · 판단이 매수로 바뀜");
   expect(claim2).toHaveTextContent("빈틈 · 왜 지금인지 빠짐");
   expect(within(flow).getByText("곧 오른다")).toBeInTheDocument();
   expect(within(flow).getByText("물가 둔화")).toBeInTheDocument();

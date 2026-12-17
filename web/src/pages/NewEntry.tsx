@@ -378,7 +378,7 @@ export function NewEntry() {
             ? tab === "pdf"
               ? "올리는 중…"
               : "저장 중…"
-            : "다음 · 화자의 의도 쓰기 →"}
+            : "다음 · 나의 목적 쓰기 →"}
         </button>
       </div>
     </div>

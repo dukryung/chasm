@@ -84,6 +84,8 @@ function Editor({
     if (aDone) setASeen(true);
   }, [aDone]);
   const firstDone = intent.value.trim() !== "" && purpose.value.trim() !== "";
+  // ② opens once ① (my purpose, before reading) is written; text already in ② keeps it open.
+  const secondOpen = purpose.value.trim() !== "" || intent.value.trim() !== "";
   // ③ opens after feedback A (entries written before M2 keep their ③ open).
   const thirdOpen =
     aSeen || (entry.texts.reflection?.body ?? "").trim() !== "" || reflection.value.trim() !== "";
@@ -277,8 +279,8 @@ function Editor({
           fontSize: 13,
         }}
       >
-        <Step done={intent.value.trim() !== ""}>① 화자의 의도</Step>
-        <Step done={purpose.value.trim() !== ""}>② 나의 목적</Step>
+        <Step done={purpose.value.trim() !== ""}>① 나의 목적</Step>
+        <Step done={intent.value.trim() !== ""}>② 화자의 의도</Step>
         <Step done={aSeen}>피드백 A</Step>
         <Step done={reflection.value.trim() !== ""}>③ 나의 생각</Step>
         <Step done={fbB?.status === "done" || entry.status === "b_done"}>피드백 B</Step>
@@ -317,20 +319,26 @@ function Editor({
         >
           <FieldEditor
             entryId={entry.id}
-            field="intent"
-            label="① 화자가 말하려는 것"
-            hint="AI 의 해석을 보기 전에, 내가 읽은 대로 먼저 적어요."
-            rows={6}
-            {...intent}
-          />
-          <FieldEditor
-            entryId={entry.id}
             field="purpose"
-            label="② 이 글에서 얻고 싶은 것"
-            hint="무엇을 확인하거나 배우고 싶은지, 왜 이 글을 골랐는지."
+            label="① 이 글에서 얻고 싶은 것"
+            hint="본문을 읽기 전에(제목만 보거나 훑어본 상태에서) 적어요. 무엇을 확인하거나 배우고 싶은지, 왜 이 글을 골랐는지."
             rows={5}
             {...purpose}
           />
+          {secondOpen ? (
+            <FieldEditor
+              entryId={entry.id}
+              field="intent"
+              label="② 화자가 말하려는 것"
+              hint="글을 다 읽고, AI 의 해석을 보기 전에 화자가 하려던 말을 내 말로 요약해요."
+              rows={6}
+              {...intent}
+            />
+          ) : (
+            <Locked title="② 화자가 말하려는 것">
+              ① 목적을 먼저 적으면 열립니다. 읽기 전에 무엇을 얻고 싶은지부터 정해요.
+            </Locked>
+          )}
 
           {askError && (
             <p role="alert" style={{ margin: 0, color: "var(--red)", fontSize: 14 }}>
@@ -346,7 +354,7 @@ function Editor({
           {aDone && fbA ? (
             <FeedbackAView
               fb={fbA}
-              stale={staleFields(fbA, current, ["intent", "purpose"])}
+              stale={staleFields(fbA, current, ["purpose", "intent"])}
               busy={asking || unsaved}
               onRerun={() => ask("A")}
             />
@@ -359,7 +367,7 @@ function Editor({
               hint={
                 firstDone
                   ? "AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다."
-                  : "①과 ②를 쓰면 받을 수 있어요. 그전까지 AI 의 해석은 보이지 않아요."
+                  : "① 목적과 ② 화자의 의도를 쓰면 받을 수 있어요. 그전까지 AI 의 해석은 보이지 않아요."
               }
               onRequest={() => ask("A")}
             />
@@ -370,7 +378,7 @@ function Editor({
               entryId={entry.id}
               field="reflection"
               label="③ 나의 생각"
-              hint="읽고 난 뒤의 생각. 동의하지 않는 부분은 왜 그런지 적어 주세요."
+              hint="① 나의 목적과 ② 화자의 의도가 맞았는지, 읽고 난 감상과 생각. 동의하지 않는 부분은 왜 그런지도 적어 주세요."
               rows={10}
               {...reflection}
             />
@@ -382,7 +390,7 @@ function Editor({
             (fbB?.status === "done" ? (
               <FeedbackBView
                 fb={fbB}
-                stale={staleFields(fbB, current, ["intent", "purpose", "reflection"])}
+                stale={staleFields(fbB, current, ["purpose", "intent", "reflection"])}
                 busy={asking || unsaved}
                 onRerun={() => ask("B")}
               />
@@ -394,7 +402,7 @@ function Editor({
                 busy={asking || unsaved}
                 hint={
                   aSeen
-                    ? "③을 쓰면 주장·근거·숨은 전제를 나누고, 예전 글의 생각과 어긋나는 곳을 찾아 줍니다."
+                    ? "③을 쓰면 마지막 피드백으로 생각의 흐름을 그리고, 무의식적으로 따라간 생각, 부족한 점과 더 발전시킬 점, 다음에 해 볼 연습을 추천해 줍니다."
                     : "피드백 A 를 받은 뒤에 받을 수 있어요."
                 }
                 onRequest={() => ask("B")}

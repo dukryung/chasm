@@ -80,10 +80,26 @@ type ResultB struct {
 	Drift         []Drift        `json:"drift"`
 	PastConflicts []PastConflict `json:"past_conflicts"`
 	Findings      []Finding      `json:"findings"`
-	Practice      struct {
-		Text    string `json:"text"`
-		Pattern string `json:"pattern"`
-	} `json:"practice"`
+	// The closing part: how my thinking ran without my noticing, what was missing, what to grow,
+	// and practices for the next text.
+	Unconscious []FlowStep `json:"unconscious"`
+	Weaknesses  []Point    `json:"weaknesses"`
+	Strengths   []Point    `json:"strengths"`
+	Practices   []Practice `json:"practices"`
+}
+
+// FlowStep is one link in the chain of thoughts that ran unnoticed, in the order they ran.
+type FlowStep struct {
+	Field    string `json:"field"` // purpose | intent | reflection
+	MyQuote  string `json:"my_quote"`
+	Thought  string `json:"thought"` // what was going on underneath
+	Verified *bool  `json:"verified,omitempty"`
+}
+
+type Practice struct {
+	Title   string `json:"title"`
+	How     string `json:"how"`     // when and how to do it, concretely
+	Pattern string `json:"pattern"` // the thinking pattern it works on, or ""
 }
 
 type CategorySuggestion struct {
@@ -166,7 +182,14 @@ func schemaB(patterns []string) json.RawMessage {
 			"entry_id": map[string]any{"type": "integer"}, "earlier_quote": str, "my_quote": str, "question": str,
 		}), 3),
 		"findings": arr(findingSchema(patterns, []string{"reflection", "intent", "purpose"}), 4),
-		"practice": obj(map[string]any{"text": str, "pattern": enum(append([]string{""}, patterns...)...)}),
+		"unconscious": arr(obj(map[string]any{
+			"field": enum("purpose", "intent", "reflection"), "my_quote": str, "thought": str,
+		}), 5),
+		"weaknesses": arr(obj(map[string]any{"point": str, "my_quote": str}), 3),
+		"strengths":  arr(obj(map[string]any{"point": str, "my_quote": str}), 3),
+		"practices": arr(obj(map[string]any{
+			"title": str, "how": str, "pattern": enum(append([]string{""}, patterns...)...),
+		}), 3),
 	}))
 }
 

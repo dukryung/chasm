@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Feedback, ResultB } from "../api";
 
 /**
- * Feedback B as a flow chart: from what I read (①) and why (②), through each claim of ③ in the
+ * Feedback B as a flow chart: from why I read (① purpose) and what I read (② intent), through each claim of ③ in the
  * order I wrote them, to the AI's summary. Evidence feeds a claim from the left, hidden premises
  * hold it up from the right (dashed), and the places where my thinking drifted from ①②, left a
  * gap or contradicts an earlier entry are marked on the claim they belong to.
@@ -31,7 +31,7 @@ export function ThoughtFlow({ fb }: { fb: Feedback<ResultB> }) {
   // Attach each drift, gap and conflict to the claim whose quote it points at; the rest go last.
   const notes: Note[][] = r.claims.map(() => []);
   const loose: Note[] = [];
-  const driftFrom = { intent: [] as number[], purpose: [] as number[], reflection: [] as number[] };
+  const driftFrom = { purpose: [] as number[], intent: [] as number[], reflection: [] as number[] };
   const attach = (quote: string, note: Note) => {
     const i = r.claims.findIndex((c) => same(c.my_quote, quote));
     (i >= 0 ? notes[i] : loose).push(note);
@@ -40,7 +40,7 @@ export function ThoughtFlow({ fb }: { fb: Feedback<ResultB> }) {
   for (const d of r.drift) {
     const i = attach(d.my_quote, {
       tone: "red",
-      label: `${d.earlier_field === "intent" ? "①" : "②"} 와 어긋남`,
+      label: `${d.earlier_field === "purpose" ? "①" : "②"} 와 어긋남`,
       text: d.point,
     });
     if (i >= 0) driftFrom[d.earlier_field]?.push(i + 1);
@@ -74,9 +74,9 @@ export function ThoughtFlow({ fb }: { fb: Feedback<ResultB> }) {
       <div
         style={{ marginTop: 12, display: "flex", flexDirection: "column", alignItems: "stretch" }}
       >
-        <Row center={start("intent", "① 내가 읽은 의도")} />
+        <Row center={start("purpose", "① 나의 목적 (읽기 전)")} />
         <Down />
-        <Row center={start("purpose", "② 나의 목적")} />
+        <Row center={start("intent", "② 내가 읽은 의도")} />
         {r.claims.map((c, i) => (
           <div key={i} style={{ display: "contents" }}>
             <Down label={i === 0 ? "③ 나의 생각" : undefined} />

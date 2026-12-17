@@ -106,12 +106,12 @@ export function pill(on: boolean): CSSProperties {
 
 const STEPS = ["①", "②", "A", "③", "B"] as const;
 
-/** Which of ① ② A ③ B are done: ① ② ③ are written fields, A and B are feedbacks. */
+/** Which of ① ② A ③ B are done: ① my purpose, ② the author's intent, ③ my thoughts; A and B are feedbacks. */
 export function stepFlags(e: Pick<EntrySummary, "filled" | "status">): boolean[] {
   const has = (f: string) => e.filled.includes(f as never);
   return [
-    has("intent"),
     has("purpose"),
+    has("intent"),
     e.status !== "draft",
     has("reflection"),
     e.status === "b_done",

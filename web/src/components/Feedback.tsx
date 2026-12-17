@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useHighlights } from "../highlight";
+import { GrowthPoints, Practices, Unconscious } from "./Closing";
 import { ThoughtFlow } from "./ThoughtFlow";
 import {
   api,
@@ -84,7 +85,7 @@ export function useFeedback(entryId: number, waitSuggestion: boolean) {
   return { state, error, reload: start, request };
 }
 
-const FIELD_LABEL: Record<Field, string> = { intent: "①", purpose: "②", reflection: "③" };
+const FIELD_LABEL: Record<Field, string> = { purpose: "①", intent: "②", reflection: "③" };
 const MATCH: Record<string, string> = {
   close: "글의 의도와 거의 같음",
   partial: "글의 의도와 일부만 같음",
@@ -532,7 +533,7 @@ export function FeedbackAView({
           <Quote key={i}>{q}</Quote>
         ))}
       </Block>
-      <Block title={`내가 읽은 것 ① — ${MATCH[r.reading.match] ?? r.reading.match}`}>
+      <Block title={`내가 읽은 의도 ② — ${MATCH[r.reading.match] ?? r.reading.match}`}>
         {r.reading.missed.length === 0 &&
           r.reading.added.length === 0 &&
           "크게 놓치거나 덧붙인 점은 없어요."}
@@ -551,7 +552,7 @@ export function FeedbackAView({
           </div>
         ))}
       </Block>
-      <Block title={`나의 목적 ② — ${FIT[r.purpose.fit] ?? r.purpose.fit}`}>
+      <Block title={`나의 목적 ① — ${FIT[r.purpose.fit] ?? r.purpose.fit}`}>
         <div>
           <span style={{ color: r.purpose.valid ? "var(--green)" : "var(--red)" }}>
             {r.purpose.valid ? "타당해요" : "다시 볼 필요가 있어요"} ·{" "}
@@ -590,8 +591,9 @@ export function FeedbackBView({
   const r = fb.result;
   if (!r) return null;
   return (
-    <Card label="피드백 B" title="나의 생각, 구조로 보기">
+    <Card label="피드백 B" title="생각의 흐름과 다음 연습">
       {stale && <Stale fields={stale} onRerun={onRerun} busy={busy} />}
+      <Unconscious steps={r.unconscious ?? []} />
       {r.claims.length > 0 ? (
         <>
           <ThoughtFlow fb={fb} />
@@ -672,11 +674,16 @@ export function FeedbackBView({
           ))}
         </Block>
       )}
+      <GrowthPoints weaknesses={r.weaknesses ?? []} strengths={r.strengths ?? []} />
       <Findings findings={fb.findings} />
-      {r.practice.text && (
-        <Block title="다음 글에서 해 볼 것" tone="var(--blue)">
-          {r.practice.text}
-        </Block>
+      {r.practices ? (
+        <Practices practices={r.practices} />
+      ) : (
+        r.practice?.text && (
+          <Block title="다음 글에서 해 볼 것" tone="var(--blue)">
+            {r.practice.text}
+          </Block>
+        )
       )}
       <Meta fb={fb} />
     </Card>

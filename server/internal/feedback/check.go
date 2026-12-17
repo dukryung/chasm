@@ -29,6 +29,19 @@ func inField(texts map[string]string, field, quote string) bool {
 	return false
 }
 
+// fieldOf is the field quote is in: the named one if it is there, else the first in writing order.
+func fieldOf(texts map[string]string, field, quote string) string {
+	if quoted(texts[field], quote) {
+		return field
+	}
+	for _, f := range []string{"purpose", "intent", "reflection"} {
+		if quoted(texts[f], quote) {
+			return f
+		}
+	}
+	return ""
+}
+
 // checkFindings keeps findings whose my_quote is in the user's text and marks source quotes.
 // A source quote the source does not contain is dropped from the finding (the finding stays).
 func checkFindings(fs []Finding, texts map[string]string, src sourceText) ([]Finding, int) {
@@ -137,7 +150,41 @@ func checkB(b *ResultB, texts map[string]string, src sourceText, past []pastEntr
 		conflicts = append(conflicts, c)
 	}
 	b.PastConflicts = conflicts
+	steps := []FlowStep{}
+	for _, st := range b.Unconscious {
+		// The label (① ② ③) follows the text the quote is really in, not the AI's guess.
+		st.Field = fieldOf(texts, st.Field, st.MyQuote)
+		if st.Field == "" {
+			dropped++
+			continue
+		}
+		st.Verified = boolp(true)
+		steps = append(steps, st)
+	}
+	b.Unconscious = steps
+	var d1, d2 int
+	b.Weaknesses, d1 = inAnyField(b.Weaknesses, texts)
+	b.Strengths, d2 = inAnyField(b.Strengths, texts)
+	if b.Practices == nil {
+		b.Practices = []Practice{}
+	}
 	var n int
 	b.Findings, n = checkFindings(b.Findings, texts, src)
-	return dropped + n
+	return dropped + d1 + d2 + n
+}
+
+// inAnyField keeps the points whose my_quote is in one of my three texts.
+func inAnyField(ps []Point, texts map[string]string) ([]Point, int) {
+	out := []Point{}
+	dropped := 0
+	for _, p := range ps {
+		if !inField(texts, "purpose", p.MyQuote) && !inField(texts, "intent", p.MyQuote) &&
+			!inField(texts, "reflection", p.MyQuote) {
+			dropped++
+			continue
+		}
+		p.Verified = boolp(true)
+		out = append(out, p)
+	}
+	return out, dropped
 }
