@@ -22,10 +22,12 @@ const WORD = /[\p{L}\p{N}]/u;
 
 /** Finds quote in text, ignoring everything but letters and digits; returns [start, end) or null. */
 export function locate(text: string, quote: string): [number, number] | null {
+  // Lower-cased one character at a time, exactly like the text below (whole-string lower-casing
+  // differs for a few letters, e.g. a final Greek sigma).
   const q = [...quote]
     .filter((c) => WORD.test(c))
-    .join("")
-    .toLowerCase();
+    .map((c) => c.toLowerCase())
+    .join("");
   if ([...q].length < 4) return null;
   // Squashed text with each kept character's offset in the original.
   let squashed = "";
@@ -155,7 +157,8 @@ export function flash(target: Element | null | (() => Element | null)) {
 
 function flashNow(el: Element | null) {
   if (!el) return;
-  el.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView?.({ block: "center", behavior: still ? "auto" : "smooth" });
   el.classList.remove("flash");
   void (el as HTMLElement).offsetWidth; // restart the animation
   el.classList.add("flash");

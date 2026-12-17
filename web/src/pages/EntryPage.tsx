@@ -710,7 +710,23 @@ function Highlight({
         data-mark={m.id}
         className={`hl hl-${m.kind}${active === m.id ? " active" : ""}`}
         title={m.label}
-        onClick={() => onMark(m)}
+        // Findings lead to their card (by mouse or keyboard); the innermost mark takes the click.
+        {...(m.kind === "finding" && {
+          role: "button",
+          tabIndex: 0,
+          "aria-label": `지적 ${m.n}: ${m.label}`,
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onMark(m);
+          },
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onMark(m);
+            }
+          },
+        })}
       >
         {node}
         {/* The finding's number goes after the last piece of its passage. */}
@@ -749,7 +765,7 @@ function Legend({ kinds }: { kinds: Set<Mark["kind"]> }) {
             </mark>
           </span>
         ))}
-      <span>· 표시를 누르면 해당 지적으로 갑니다</span>
+      <span>· 노란 표시를 누르면 (Enter 도 됨) 해당 지적으로 갑니다</span>
     </div>
   );
 }

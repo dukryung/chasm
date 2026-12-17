@@ -17,6 +17,8 @@ test("locate ignores spacing, punctuation and case", () => {
   expect(locate(text, "RATES fell")).toEqual([0, 10]);
   expect(locate(text, "없는 문장입니다")).toBeNull();
   expect(locate(text, "인하")).toBeNull(); // too short to be sure
+  expect(locate("ΟΔΟΣ ΜΑΣ", "ΟΔΟΣ ΜΑΣ")).toEqual([0, 8]); // final sigma
+  expect(locate("𝐀𝐁𝐂𝐃 끝", "𝐀𝐁𝐂𝐃")).toEqual([0, 8]); // surrogate pairs
 });
 
 test("pieces split at mark edges, paragraphs keep offsets", () => {
@@ -120,6 +122,7 @@ test("the source highlights a finding's grounds and the card jumps to it", async
   );
   const source = await screen.findByRole("article", { name: "원문" });
   const mark = await within(source).findByTitle(/확증 편향/);
+  expect(mark).toHaveAttribute("tabindex", "0");
   expect(mark).toHaveTextContent("금리는 데이터가 결정한다");
   expect(within(mark).getByLabelText("지적 1")).toBeInTheDocument();
   expect(within(source).getByTitle(/글의 의도 근거/)).toHaveTextContent(
@@ -130,7 +133,8 @@ test("the source highlights a finding's grounds and the card jumps to it", async
   expect(mark).toHaveClass("active");
   await waitFor(() => expect(mark).toHaveClass("flash"));
 
-  await userEvent.click(mark);
+  mark.focus();
+  await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(document.getElementById("finding-9")).toHaveClass("flash"));
 });
 
