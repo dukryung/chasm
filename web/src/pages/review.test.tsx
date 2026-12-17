@@ -53,6 +53,9 @@ test("answering a finding: rebuttal needs a reason, and the answer can be undone
   );
 
   await userEvent.click(screen.getByRole("button", { name: "답 바꾸기" }));
+  await userEvent.click(await screen.findByRole("button", { name: "아니다" }));
+  expect(screen.getByLabelText(/왜 아닌가요/)).toHaveValue("글에 그렇게 적혀 있다");
+  await userEvent.click(screen.getByRole("button", { name: "취소" }));
   await userEvent.click(await screen.findByRole("button", { name: "맞다" }));
   expect(await screen.findByText("맞다고 답함")).toBeInTheDocument();
 });

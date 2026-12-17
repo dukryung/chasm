@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dukryung/chasm/server/internal/store"
 )
@@ -36,11 +37,7 @@ const maxNote = 2000
 func (s *Service) Decide(ctx context.Context, uid, findingID int64, status, note string) error {
 	note = strings.TrimSpace(note)
 	switch status {
-	case "accepted", "proposed":
-		if status == "proposed" {
-			note = ""
-		}
-	case "rejected":
+	case "accepted", "proposed", "rejected":
 	default:
 		return store.ErrInvalid
 	}
@@ -51,7 +48,9 @@ func (s *Service) Decide(ctx context.Context, uid, findingID int64, status, note
 	if status != "proposed" {
 		decided = s.now()
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE findings SET status = ?, user_note = ?, decided_at = ?
+	// An empty note keeps the earlier one: undoing an answer must not lose a written rebuttal
+	// (only rejected findings are sent to the AI).
+	res, err := s.DB.ExecContext(ctx, `UPDATE findings SET status = ?, user_note = COALESCE(?, user_note), decided_at = ?
 		WHERE id = ? AND entry_id IN (SELECT id FROM entries WHERE user_id = ?)`,
 		status, nullIfEmpty(note), decided, findingID, uid)
 	if err != nil {
@@ -161,8 +160,8 @@ func (s *Service) Stats(ctx context.Context, uid, categoryID int64) ([]PatternSt
 	catCond, args := categoryCond(categoryID)
 	q := fmt.Sprintf(`
 		WITH f AS (
-			SELECT lf.pattern_id, lf.status, lf.entry_id, e.category_id, e.created_at
-			FROM live_findings lf JOIN entries e ON e.id = lf.entry_id
+			SELECT lf.pattern_id, lf.status, lf.entry_id, e.category_id, fb.created_at
+			FROM live_findings lf JOIN entries e ON e.id = lf.entry_id JOIN feedbacks fb ON fb.id = lf.feedback_id
 			WHERE e.user_id = ?%s
 		)
 		SELECT p.key, p.name, p.description, p.user_id IS NOT NULL,
@@ -201,11 +200,11 @@ func (s *Service) Stats(ctx context.Context, uid, categoryID int64) ([]PatternSt
 	rows.Close()
 
 	// Top category per pattern (accepted findings).
-	top, err := s.DB.QueryContext(ctx, `SELECT p.key, c.name, COUNT(DISTINCT e.id) n
+	top, err := s.DB.QueryContext(ctx, fmt.Sprintf(`SELECT p.key, c.name, COUNT(DISTINCT e.id) n
 		FROM live_findings f JOIN entries e ON e.id = f.entry_id JOIN patterns p ON p.id = f.pattern_id
 		JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
-		WHERE e.user_id = ? AND f.status = 'accepted'
-		GROUP BY p.key, c.id ORDER BY n DESC, c.name`, uid)
+		WHERE e.user_id = ? AND f.status = 'accepted' AND (p.user_id IS NULL OR p.user_id = e.user_id)%s
+		GROUP BY p.key, c.id ORDER BY n DESC, c.name`, catCond), append([]any{uid}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +281,9 @@ func (s *Service) Findings(ctx context.Context, uid int64, pattern string, categ
 // AddPattern adds the user's own pattern to the dictionary; the AI sees it from the next analysis.
 func (s *Service) AddPattern(ctx context.Context, uid int64, name, description string) (*PatternStat, error) {
 	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
+	if strings.ContainsAny(name+description, "<>\r\n\t") || strings.ContainsFunc(name+description, unicode.IsControl) {
+		return nil, store.ErrInvalid
+	}
 	if name == "" || len([]rune(name)) > 30 || description == "" || len([]rune(description)) > 200 {
 		return nil, store.ErrInvalid
 	}

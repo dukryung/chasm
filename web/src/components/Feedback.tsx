@@ -269,7 +269,7 @@ export function recurrenceLabel(r: Finding["recurrence"]): string {
 const STATUS_LABEL: Record<FindingStatus, string> = {
   proposed: "",
   accepted: "맞다고 답함",
-  rejected: "아니다고 답함",
+  rejected: "아니라고 답함",
 };
 
 export function FindingCard({ finding: f }: { finding: Finding }) {
@@ -286,7 +286,7 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
     try {
       await api.decideFinding(f.id, next, text);
       setStatus(next);
-      setNote(next === "rejected" ? text : "");
+      if (text) setNote(text); // undo keeps the rebuttal; "아니다" again shows it
       setWriting(false);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "저장하지 못했습니다");

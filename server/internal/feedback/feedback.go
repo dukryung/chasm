@@ -250,6 +250,7 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		res.CostUSD, took.Milliseconds(), now(), j.id); err != nil {
 		return err
 	}
+	carried := map[int64]bool{}
 	for _, f := range findings {
 		pid, ok := ids[f.Pattern]
 		if !ok {
@@ -259,11 +260,27 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		if f.SourceVerified != nil {
 			verified = *f.SourceVerified
 		}
-		if _, err := tx.Exec(`INSERT INTO findings(entry_id, feedback_id, pattern_id, quote_user, quote_source,
+		res, err := tx.Exec(`INSERT INTO findings(entry_id, feedback_id, pattern_id, quote_user, quote_source,
 			explanation, suggestion, confidence, field, question, source_verified) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 			j.entry.ID, j.id, pid, f.MyQuote, nullIfEmpty(f.SourceQuote), f.Explanation, nullIfEmpty(f.Suggestion),
-			f.Confidence, f.Field, nullIfEmpty(f.Question), verified); err != nil {
+			f.Confidence, f.Field, nullIfEmpty(f.Question), verified)
+		if err != nil {
 			return err
+		}
+		// The user already answered this pattern for this entry and stage: the answer moves to the
+		// first new finding of the pattern, so it is not asked (and counted) twice.
+		if !carried[pid] {
+			carried[pid] = true
+			fid, _ := res.LastInsertId()
+			if _, err := tx.Exec(`UPDATE findings SET (status, user_note, decided_at) = (
+					SELECT o.status, o.user_note, o.decided_at FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
+					WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.status <> 'proposed' AND o.id <> ?
+					ORDER BY o.id DESC LIMIT 1)
+				WHERE id = ? AND EXISTS (SELECT 1 FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
+					WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.status <> 'proposed' AND o.id <> ?)`,
+				j.entry.ID, j.stage, pid, fid, fid, j.entry.ID, j.stage, pid, fid); err != nil {
+				return err
+			}
 		}
 	}
 	status := "a_done"
