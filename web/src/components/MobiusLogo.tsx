@@ -1,0 +1,247 @@
+import { useEffect, useRef } from "react";
+
+/**
+ * chasm's logo: a Möbius strip — one surface, one edge, no inside or outside — rendered in 3D on
+ * a canvas. It turns slowly so the twist travels around it, a light runs along the surface, and a
+ * bloom glows around it. With reduced motion it is a still frame.
+ */
+
+type Vec = [number, number, number];
+
+const R = 1; // radius of the centre circle
+const W = 0.3; // half-width of the band
+
+/** Point of the strip: u goes around (0..2π), v across the band (-W..W). */
+export function mobius(u: number, v: number): Vec {
+  const h = u / 2;
+  return [
+    (R + v * Math.cos(h)) * Math.cos(u),
+    (R + v * Math.cos(h)) * Math.sin(u),
+    v * Math.sin(h),
+  ];
+}
+
+// Colours along the band (theme-free on purpose: the logo is artwork, not UI chrome).
+const STOPS: Vec[] = [
+  [96, 165, 250], // blue
+  [167, 139, 250], // violet
+  [244, 114, 182], // pink
+  [34, 211, 238], // cyan
+];
+
+function colourAt(f: number): Vec {
+  const x = (((f % 1) + 1) % 1) * STOPS.length;
+  const i = Math.floor(x);
+  const t = x - i;
+  const a = STOPS[i];
+  const b = STOPS[(i + 1) % STOPS.length];
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: Vec, b: Vec): Vec => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const norm = (a: Vec): Vec => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+const LIGHT = norm([-0.35, -0.55, 0.9]);
+const HALF = norm([LIGHT[0], LIGHT[1], LIGHT[2] + 1]);
+const CAMERA = 5;
+
+type Frame = {
+  spin: number;
+  tilt: number;
+  yaw: number;
+  reveal: number;
+  light: number;
+  hue: number;
+};
+
+/** Pose and light at time t (seconds). */
+export function frameAt(t: number, hero: boolean): Frame {
+  const reveal = hero ? Math.min(1, t / 1.8) : 1;
+  return {
+    // It rocks rather than spins, so the half twist always faces the viewer.
+    spin: 0.62 + 0.5 * Math.sin(t * (hero ? 0.35 : 0.5)),
+    tilt: 1.12 + 0.08 * Math.sin(t * 0.45),
+    yaw: 0.22 * Math.sin(t * 0.27),
+    reveal: 1 - (1 - reveal) ** 3, // ease out
+    light: t * 1.5,
+    hue: t * 0.04, // colours flow slowly around the band
+  };
+}
+
+export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: Frame, hero: boolean) {
+  const nu = hero ? 220 : 96;
+  const nv = hero ? 8 : 3;
+  // Fit the strip in any pose (perspective adds up to ~25%).
+  const k = Math.min(0.42 * w, (0.42 * h) / 0.56) / (R + W) / 1.1;
+  const cx = w / 2;
+  const cy = h / 2;
+  const [cs, ss] = [Math.cos(f.spin), Math.sin(f.spin)];
+  const [ct, st] = [Math.cos(f.tilt), Math.sin(f.tilt)];
+  const [cyw, syw] = [Math.cos(f.yaw), Math.sin(f.yaw)];
+
+  // Model → view: spin around z, tilt around x, a little yaw around y.
+  const view = (p: Vec): Vec => {
+    const x1 = p[0] * cs - p[1] * ss;
+    const y1 = p[0] * ss + p[1] * cs;
+    const y2 = y1 * ct - p[2] * st;
+    const z2 = y1 * st + p[2] * ct;
+    return [x1 * cyw + z2 * syw, y2, -x1 * syw + z2 * cyw];
+  };
+  const project = (p: Vec): [number, number] => {
+    const s = CAMERA / (CAMERA - p[2]);
+    return [cx + p[0] * k * s, cy + p[1] * k * s];
+  };
+
+  // Vertices once per frame.
+  const grid: { v: Vec; s: [number, number] }[][] = [];
+  for (let i = 0; i <= nu; i++) {
+    const u = (2 * Math.PI * i) / nu;
+    const row = [];
+    for (let j = 0; j <= nv; j++) {
+      const p = view(mobius(u, -W + (2 * W * j) / nv));
+      row.push({ v: p, s: project(p) });
+    }
+    grid.push(row);
+  }
+
+  type Quad = { z: number; pts: [number, number][]; rgb: Vec; edge: number };
+  const quads: Quad[] = [];
+  const shown = Math.ceil(nu * f.reveal);
+  for (let i = 0; i < shown; i++) {
+    const u = (2 * Math.PI * (i + 0.5)) / nu;
+    // The light runs along the band; on a one-sided strip it needs two laps to come back.
+    let d = Math.abs(((u - (f.light % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    d = Math.min(d, 2 * Math.PI - d);
+    const glow = Math.exp(-(d * d) / 0.09);
+    const base = colourAt(u / (2 * Math.PI) + f.hue);
+    for (let j = 0; j < nv; j++) {
+      const a = grid[i][j];
+      const b = grid[i + 1][j];
+      const c = grid[i + 1][j + 1];
+      const e = grid[i][j + 1];
+      const n = norm(cross(sub(b.v, a.v), sub(e.v, a.v)));
+      // One-sided surface: light whichever face is toward us.
+      const lambert = 0.28 + 0.72 * Math.abs(dot(n, LIGHT));
+      const spec = Math.abs(dot(n, HALF)) ** 40 * 0.3;
+      const z = (a.v[2] + b.v[2] + c.v[2] + e.v[2]) / 4;
+      const fog = 0.66 + 0.34 * ((z + R + W) / (2 * (R + W)));
+      const across = 1 - Math.abs((j + 0.5) / nv - 0.5) * 2; // 1 at the centre line
+      const lit = glow * (0.35 + 0.65 * across);
+      const rgb: Vec = [0, 1, 2].map((ch) =>
+        Math.min(255, base[ch] * lambert * fog * (1 + lit * 0.6) + 255 * (spec + lit * 0.22)),
+      ) as Vec;
+      quads.push({ z, pts: [a.s, b.s, c.s, e.s], rgb, edge: j === 0 ? 1 : j === nv - 1 ? 2 : 0 });
+    }
+  }
+  quads.sort((p, q) => p.z - q.z);
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineJoin = "round";
+  for (const q of quads) {
+    const col = `rgb(${q.rgb[0] | 0},${q.rgb[1] | 0},${q.rgb[2] | 0})`;
+    ctx.beginPath();
+    ctx.moveTo(q.pts[0][0], q.pts[0][1]);
+    for (let m = 1; m < 4; m++) ctx.lineTo(q.pts[m][0], q.pts[m][1]);
+    ctx.closePath();
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = col; // hides hairline seams between quads
+    ctx.lineWidth = hero ? 0.9 : 0.6;
+    ctx.stroke();
+    if (q.edge) {
+      // The single edge, drawn a little brighter.
+      const [p0, p1] = q.edge === 1 ? [q.pts[0], q.pts[1]] : [q.pts[2], q.pts[3]];
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+      ctx.strokeStyle = "rgba(255,255,255,0.28)";
+      ctx.lineWidth = hero ? 1 : 0.6;
+      ctx.stroke();
+    }
+  }
+
+  // The pen tip while drawing itself in.
+  if (f.reveal < 1) {
+    const tip = project(view(mobius(2 * Math.PI * f.reveal, 0)));
+    const g = ctx.createRadialGradient(tip[0], tip[1], 0, tip[0], tip[1], w * 0.05);
+    g.addColorStop(0, "rgba(255,255,255,0.95)");
+    g.addColorStop(1, "rgba(167,139,250,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(tip[0] - w * 0.05, tip[1] - w * 0.05, w * 0.1, w * 0.1);
+  }
+
+  // Bloom: the frame, blurred, added on top of itself.
+  if ("filter" in ctx) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.filter = `blur(${hero ? Math.round(w / 36) : 2}px)`;
+    ctx.globalAlpha = hero ? 0.32 : 0.22;
+    ctx.drawImage(ctx.canvas, 0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+type Props = {
+  /** Width in px; the height follows the strip's shape. */
+  size?: number;
+  /** "mark": header size. "hero": larger, draws itself in, with a stronger glow. */
+  variant?: "mark" | "hero";
+};
+
+export const LOGO_RATIO = 0.56;
+
+export function MobiusLogo({ size = 40, variant = "mark" }: Props) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const hero = variant === "hero";
+
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = size;
+    const h = Math.round(size * LOGO_RATIO);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (still) {
+      draw(ctx, w, h, frameAt(2.4, false), hero);
+      return;
+    }
+    let raf = 0;
+    let start = 0;
+    const tick = (now: number) => {
+      start ||= now;
+      draw(ctx, w, h, frameAt((now - start) / 1000, hero), hero);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [size, hero]);
+
+  return (
+    <canvas
+      ref={ref}
+      aria-hidden="true"
+      data-variant={variant}
+      style={{
+        width: size,
+        maxWidth: "100%",
+        height: "auto",
+        aspectRatio: `1 / ${LOGO_RATIO}`,
+        display: "block",
+      }}
+    />
+  );
+}
