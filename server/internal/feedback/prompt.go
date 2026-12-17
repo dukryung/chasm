@@ -3,6 +3,8 @@ package feedback
 import (
 	"fmt"
 	"strings"
+
+	"github.com/dukryung/chasm/server/internal/review"
 )
 
 type pattern struct {
@@ -35,6 +37,7 @@ func system(patterns []pattern) string {
 type material struct {
 	Title, Kind, URL, Text string
 	HasPDF                 bool
+	Rebuttals              []review.Rebuttal
 }
 
 func sourceBlock(m material) string {
@@ -55,7 +58,32 @@ func sourceBlock(m material) string {
 		b.WriteString(m.Text)
 	}
 	b.WriteString("\n</source>\n\n")
+	b.WriteString(rebuttalBlock(m.Rebuttals))
 	return b.String()
+}
+
+// rebuttalBlock shows the user's recent rebuttals: findings they answered "아니다" with a reason.
+func rebuttalBlock(rs []review.Rebuttal) string {
+	if len(rs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<my_rebuttals>\n사용자가 예전 피드백의 지적에 \"아니다\"라고 답한 이유들이다. 같은 오판을 되풀이하지 않는다. " +
+		"그래도 같은 패턴을 지적한다면 explanation 에 이번에는 무엇이 다른지 밝힌다.\n")
+	for _, r := range rs {
+		fmt.Fprintf(&b, "- [%s] 지적된 문장: %q / AI 설명: %s / 사용자 반론: %s\n", r.Pattern, clipRunes(r.Quote, 120),
+			clipRunes(r.Explanation, 200), clipRunes(r.Note, 300))
+	}
+	b.WriteString("</my_rebuttals>\n\n")
+	return b.String()
+}
+
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
 
 func tagged(tag, body string) string {

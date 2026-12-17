@@ -20,6 +20,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
@@ -49,13 +50,14 @@ func newApp(t *testing.T) *app {
 	st := &storepkg.Store{DB: conn}
 	data := t.TempDir()
 	fake := &ai.Fake{Fn: func(ai.Request) (any, error) { return nil, errors.New("AI 응답이 정해지지 않았습니다") }}
-	fb := &feedback.Service{DB: conn, Store: st, AI: fake, DataDir: data}
+	rv := &review.Service{DB: conn}
+	fb := &feedback.Service{DB: conn, Store: st, AI: fake, DataDir: data, Review: rv}
 	if err := fb.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(fb.Close)
 	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data,
-		Feedback: fb}).Handler())
+		Feedback: fb, Review: rv}).Handler())
 	t.Cleanup(ts.Close)
 	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, ai: fake}
 	if code := ap.do("POST", "/api/login", map[string]string{"password": "correct horse"}, nil); code != 200 {

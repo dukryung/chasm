@@ -49,6 +49,7 @@ export type EntrySummary = {
   category: string | null;
   status: "draft" | "a_done" | "b_done";
   filled: Field[];
+  to_review: number;
   created_at: string;
   updated_at: string;
 };
@@ -121,7 +122,40 @@ export type Finding = {
   question: string;
   suggestion: string;
   confidence: number;
-  status: "proposed" | "accepted" | "rejected";
+  status: FindingStatus;
+  note: string;
+  recurrence?: { before: number; before_in_category: number; category?: string };
+};
+
+export type FindingStatus = "proposed" | "accepted" | "rejected";
+
+export type PatternStat = {
+  key: string;
+  name: string;
+  description: string;
+  custom: boolean;
+  accepted: number;
+  rejected: number;
+  proposed: number;
+  entries: number;
+  last_seen?: string;
+  top_category?: string;
+  top_category_count?: number;
+  state: "tracking" | "new" | "disputed" | "";
+};
+
+export type PatternFinding = {
+  id: number;
+  entry_id: number;
+  entry_title: string;
+  category?: string;
+  stage: Stage;
+  field: Field;
+  quote_user: string;
+  explanation: string;
+  status: FindingStatus;
+  note?: string;
+  created_at: string;
 };
 
 export type Feedback<R> = {
@@ -156,8 +190,13 @@ export const api = {
   categories: () => request<Category[]>("GET", "/api/categories"),
   createCategory: (name: string) => request<Category>("POST", "/api/categories", { name }),
 
-  entries: (category?: number) =>
-    request<EntrySummary[]>("GET", category ? `/api/entries?category=${category}` : "/api/entries"),
+  entries: (category?: number, pattern?: string) => {
+    const q = new URLSearchParams();
+    if (category) q.set("category", String(category));
+    if (pattern) q.set("pattern", pattern);
+    const s = q.toString();
+    return request<EntrySummary[]>("GET", s ? `/api/entries?${s}` : "/api/entries");
+  },
   entry: (id: number) => request<Entry>("GET", `/api/entries/${id}`),
   fetchPreview: (url: string) => request<Preview>("POST", "/api/fetch", { url }),
   createFromURL: (url: string, category_id: number | null) =>
@@ -189,4 +228,19 @@ export const api = {
     request<{ id: number }>("POST", `/api/entries/${id}/feedback`, { stage }),
   dismissSuggestion: (id: number) =>
     request<{ ok: true }>("DELETE", `/api/entries/${id}/suggestion`),
+
+  decideFinding: (id: number, status: FindingStatus, note = "") =>
+    request<{ ok: true }>("PATCH", `/api/findings/${id}`, { status, note }),
+  patterns: (category?: number) =>
+    request<PatternStat[]>(
+      "GET",
+      category ? `/api/patterns?category=${category}` : "/api/patterns",
+    ),
+  patternFindings: (key: string, category?: number) =>
+    request<PatternFinding[]>(
+      "GET",
+      `/api/patterns/${encodeURIComponent(key)}/findings${category ? `?category=${category}` : ""}`,
+    ),
+  addPattern: (name: string, description: string) =>
+    request<PatternStat>("POST", "/api/patterns", { name, description }),
 };

@@ -32,6 +32,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
 )
@@ -108,14 +109,15 @@ func serve() error {
 	if _, err := exec.LookPath(bin); err != nil {
 		log.Warn("claude 명령을 찾지 못했습니다. 피드백을 받으려면 Claude Code 를 설치하고 로그인하세요", "bin", bin)
 	}
-	fb := &feedback.Service{DB: store.DB, Store: entries, DataDir: dataDir(), Log: log,
+	rv := &review.Service{DB: store.DB}
+	fb := &feedback.Service{DB: store.DB, Store: entries, DataDir: dataDir(), Log: log, Review: rv,
 		AI: ai.NewCLI(bin, env("CHASM_AI_MODEL", "opus"), env("CHASM_AI_EFFORT", "high"), 2)}
 	if err := fb.Start(ctx); err != nil {
 		return err
 	}
 	defer fb.Close() // runs before closeDB: running jobs record that they stopped
 
-	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb,
+	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv,
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")
