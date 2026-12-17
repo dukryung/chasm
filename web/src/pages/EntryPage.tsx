@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
 import { KindBadge, minutes, shortDate } from "../components/bits";
@@ -9,6 +9,16 @@ import {
   staleFields,
   useFeedback,
 } from "../components/Feedback";
+import {
+  collectMarks,
+  flash,
+  HighlightContext,
+  paragraphs,
+  pieces,
+  type HighlightLinks,
+  type Mark,
+  type Piece,
+} from "../highlight";
 import { useAutosave } from "../useAutosave";
 
 export function EntryPage() {
@@ -79,6 +89,21 @@ function Editor({
     aSeen || (entry.texts.reflection?.body ?? "").trim() !== "" || reflection.value.trim() !== "";
   const current = { intent: intent.value, purpose: purpose.value, reflection: reflection.value };
 
+  // Highlights in the source: where the AI found the grounds for its judgements.
+  const marks = useMemo(() => collectMarks(entry.text, fbA, fbB), [entry.text, fbA, fbB]);
+  const sourceRef = useRef<HTMLDivElement>(null);
+  const [activeMark, setActiveMark] = useState("");
+  const links = useMemo<HighlightLinks>(
+    () => ({
+      numberOf: (id) => marks.find((m) => m.id === `f${id}`)?.n,
+      showInSource: (id) => {
+        setActiveMark(`f${id}`);
+        flash(() => sourceRef.current?.querySelector(`[data-mark="f${id}"]`) ?? null);
+      },
+    }),
+    [marks],
+  );
+
   async function remove() {
     if (!window.confirm("이 글과 ①②③ 기록을 모두 지울까요?")) return;
     try {
@@ -142,7 +167,7 @@ function Editor({
         : "";
 
   return (
-    <>
+    <HighlightContext.Provider value={links}>
       <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
         <Link to="/" style={{ fontSize: 14, color: "var(--muted)" }}>
           라이브러리
@@ -268,7 +293,17 @@ function Editor({
           alignItems: "flex-start",
         }}
       >
-        <Source entry={entry} />
+        <Source
+          entry={entry}
+          marks={marks}
+          active={activeMark}
+          bodyRef={sourceRef}
+          onMark={(m) => {
+            setActiveMark(m.id);
+            if (m.kind === "finding")
+              flash(() => document.getElementById(`finding-${m.id.slice(1)}`));
+          }}
+        />
 
         <section
           aria-label="나의 기록"
@@ -367,7 +402,7 @@ function Editor({
             ))}
         </section>
       </div>
-    </>
+    </HighlightContext.Provider>
   );
 }
 
@@ -387,8 +422,21 @@ function Step({ done, children }: { done: boolean; children: ReactNode }) {
   );
 }
 
-function Source({ entry }: { entry: Entry }) {
-  const paras = entry.text ? entry.text.split(/\n{2,}/) : [];
+function Source({
+  entry,
+  marks,
+  active,
+  bodyRef,
+  onMark,
+}: {
+  entry: Entry;
+  marks: Mark[];
+  active: string;
+  bodyRef: React.RefObject<HTMLDivElement | null>;
+  onMark: (m: Mark) => void;
+}) {
+  const paras = entry.text ? paragraphs(entry.text) : [];
+  const kinds = new Set(marks.map((m) => m.kind));
   const runes = [...entry.text].length;
   const meta =
     entry.kind === "url"
@@ -446,7 +494,8 @@ function Source({ entry }: { entry: Entry }) {
           </a>
         )}
       </div>
-      <div style={{ padding: "24px 28px", maxHeight: "70vh", overflowY: "auto" }}>
+      {marks.length > 0 && <Legend kinds={kinds} />}
+      <div ref={bodyRef} style={{ padding: "24px 28px", maxHeight: "70vh", overflowY: "auto" }}>
         <h2
           style={{
             margin: 0,
@@ -464,9 +513,9 @@ function Source({ entry }: { entry: Entry }) {
             보며 쓰세요. AI 는 PDF 를 그대로 읽습니다.
           </p>
         ) : (
-          paras.map((p, i) => (
+          paras.map(([from, to]) => (
             <p
-              key={i}
+              key={from}
               style={{
                 margin: "16px 0 0",
                 fontSize: 15,
@@ -475,7 +524,13 @@ function Source({ entry }: { entry: Entry }) {
                 whiteSpace: "pre-wrap",
               }}
             >
-              {p}
+              {pieces(entry.text, from, to, marks).map((pc, k) =>
+                pc.marks.length === 0 ? (
+                  pc.text
+                ) : (
+                  <Highlight key={k} piece={pc} active={active} onMark={onMark} />
+                ),
+              )}
             </p>
           ))
         )}
@@ -629,6 +684,88 @@ function Locked({ title, children }: { title: string; children: ReactNode }) {
           {children}
         </div>
       </div>
+    </div>
+  );
+}
+
+const MARK_ORDER = { finding: 0, missed: 1, intent: 2 } as const;
+
+/** One highlighted run of text; overlapping marks nest, findings outermost. */
+function Highlight({
+  piece,
+  active,
+  onMark,
+}: {
+  piece: Piece;
+  active: string;
+  onMark: (m: Mark) => void;
+}) {
+  const sorted = [...piece.marks].sort((p, q) => MARK_ORDER[p.kind] - MARK_ORDER[q.kind]);
+  let node: ReactNode = piece.text;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const m = sorted[i];
+    node = (
+      <mark
+        key={m.id}
+        data-mark={m.id}
+        className={`hl hl-${m.kind}${active === m.id ? " active" : ""}`}
+        title={m.label}
+        // Findings lead to their card (by mouse or keyboard); the innermost mark takes the click.
+        {...(m.kind === "finding" && {
+          role: "button",
+          tabIndex: 0,
+          "aria-label": `지적 ${m.n}: ${m.label}`,
+          onClick: (e: React.MouseEvent) => {
+            e.stopPropagation();
+            onMark(m);
+          },
+          onKeyDown: (e: React.KeyboardEvent) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              onMark(m);
+            }
+          },
+        })}
+      >
+        {node}
+        {/* The finding's number goes after the last piece of its passage. */}
+        {m.n !== undefined && piece.end === m.end && <sup aria-label={`지적 ${m.n}`}>{m.n}</sup>}
+      </mark>
+    );
+  }
+  return node;
+}
+
+const LEGEND = {
+  finding: { label: "지적의 근거", className: "hl hl-finding" },
+  missed: { label: "내가 놓친 것", className: "hl hl-missed" },
+  intent: { label: "글의 의도 근거", className: "hl hl-intent" },
+} as const;
+
+function Legend({ kinds }: { kinds: Set<Mark["kind"]> }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 14,
+        flexWrap: "wrap",
+        padding: "10px 20px",
+        borderBottom: "1px solid var(--border)",
+        fontSize: 12,
+        color: "var(--muted)",
+      }}
+    >
+      {(Object.keys(LEGEND) as Mark["kind"][])
+        .filter((k) => kinds.has(k))
+        .map((k) => (
+          <span key={k}>
+            <mark className={LEGEND[k].className} style={{ cursor: "default" }}>
+              {LEGEND[k].label}
+            </mark>
+          </span>
+        ))}
+      <span>· 노란 표시를 누르면 (Enter 도 됨) 해당 지적으로 갑니다</span>
     </div>
   );
 }

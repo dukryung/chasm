@@ -13,6 +13,10 @@
   --orange: #f5a524;
   --green: #4ade80;
   --red: #f87171;
+  /* Highlighter for the passages the AI based a finding on. */
+  --mark: #facc15;
+  --mark-bg: rgba(250, 204, 21, 0.2);
+  --mark-bg-strong: rgba(250, 204, 21, 0.42);
   --radius: 8px;
   --font: Geist, "Noto Sans KR", system-ui, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
@@ -158,6 +162,70 @@ textarea {
   50% {
     opacity: 1;
     transform: scale(1.1);
+  }
+}
+
+/* ---- Highlights in the source text ---- */
+mark.hl {
+  color: var(--fg);
+  background: none;
+  border-radius: 2px;
+  transition: background-color 0.2s;
+}
+mark.hl-finding {
+  cursor: pointer;
+  background: var(--mark-bg);
+  box-shadow: inset 0 -2px 0 var(--mark);
+}
+mark.hl-finding:hover,
+mark.hl-finding:focus-visible,
+mark.hl-finding.active {
+  background: var(--mark-bg-strong);
+}
+mark.hl-intent {
+  text-decoration: underline 2px var(--blue);
+  text-underline-offset: 4px;
+}
+mark.hl-missed {
+  text-decoration: underline 2px dashed var(--orange);
+  text-underline-offset: 4px;
+}
+mark.hl sup {
+  margin-left: 2px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--mark);
+  color: var(--bg);
+  font: 600 10px/1.5 var(--mono);
+}
+.flash {
+  animation: flash 1.4s ease-out;
+}
+@keyframes flash {
+  0%,
+  30% {
+    outline: 2px solid var(--mark);
+    outline-offset: 3px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 3px;
+  }
+}
+
+/* ---- Flow of thought (feedback B) ---- */
+.flow-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+@media (max-width: 720px) {
+  .flow-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .flow-row .flow-side-arrow {
+    display: none;
   }
 }
 
