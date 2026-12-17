@@ -7,6 +7,7 @@ import {
   type FeedbackState,
   type Field,
   type Finding,
+  type FindingStatus,
   type ResultA,
   type ResultB,
   type Stage,
@@ -244,40 +245,188 @@ function Findings({ findings }: { findings: Finding[] }) {
   return (
     <Block title="짚어 본 사고 패턴">
       <div style={{ fontSize: 13, color: "var(--muted)" }}>
-        판정이 아니라 가설이에요. 맞다 / 아니다 검토는 다음 단계에서 열립니다.
+        판정이 아니라 가설이에요. 맞다고 하면 그 패턴을 추적하고, 아니라고 하면 반론을 남겨 다음
+        분석에 함께 보냅니다.
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
         {findings.map((f) => (
-          <div
-            key={f.id}
-            style={{ padding: 14, border: "1px solid var(--border)", borderRadius: 8 }}
-          >
-            <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-              <strong style={{ fontSize: 14 }}>{f.pattern_name}</strong>
-              <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--muted)" }}>
-                {FIELD_LABEL[f.field] ?? ""} · 확신 {Math.round(f.confidence * 100)}%
-              </span>
-            </div>
-            <Quote mine>{f.quote_user}</Quote>
-            <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.7 }}>{f.explanation}</p>
-            {f.quote_source && (
-              <div style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
-                원문{f.source_verified === null ? " (PDF · 위치 확인 못 함)" : ""}
-                <Quote>{f.quote_source}</Quote>
-              </div>
-            )}
-            {f.question && (
-              <p style={{ margin: "8px 0 0", fontSize: 14, color: "var(--fg)" }}>→ {f.question}</p>
-            )}
-            {f.suggestion && (
-              <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--muted)" }}>
-                고쳐 보기: {f.suggestion}
-              </p>
-            )}
-          </div>
+          <FindingCard key={f.id} finding={f} />
         ))}
       </div>
     </Block>
+  );
+}
+
+/** "경제 글에서 3번째": how often this pattern was accepted before. */
+export function recurrenceLabel(r: Finding["recurrence"]): string {
+  if (!r) return "";
+  if (r.before_in_category > 0 && r.category)
+    return `${r.category} 글에서 ${r.before_in_category + 1}번째`;
+  if (r.before > 0) return `${r.before + 1}번째`;
+  return "";
+}
+
+const STATUS_LABEL: Record<FindingStatus, string> = {
+  proposed: "",
+  accepted: "맞다고 답함",
+  rejected: "아니라고 답함",
+};
+
+export function FindingCard({ finding: f }: { finding: Finding }) {
+  const [status, setStatus] = useState<FindingStatus>(f.status);
+  const [note, setNote] = useState(f.note ?? "");
+  const [writing, setWriting] = useState(false);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const again = recurrenceLabel(f.recurrence);
+
+  async function decide(next: FindingStatus, text = "") {
+    setSaving(true);
+    setError("");
+    try {
+      await api.decideFinding(f.id, next, text);
+      setStatus(next);
+      if (text) setNote(text); // undo keeps the rebuttal; "아니다" again shows it
+      setWriting(false);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "저장하지 못했습니다");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <article
+      aria-label={`지적: ${f.pattern_name}`}
+      style={{
+        padding: 14,
+        border: `1px solid ${status === "accepted" ? "var(--green)" : "var(--border)"}`,
+        borderRadius: 8,
+        opacity: status === "rejected" ? 0.75 : 1,
+      }}
+    >
+      <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+        <strong style={{ fontSize: 14 }}>{f.pattern_name}</strong>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--muted)" }}>
+          {FIELD_LABEL[f.field] ?? ""} · 확신 {Math.round(f.confidence * 100)}%
+        </span>
+        {again && (
+          <span
+            style={{
+              fontSize: 12,
+              padding: "1px 8px",
+              borderRadius: 999,
+              border: "1px solid var(--orange)",
+              color: "var(--orange)",
+            }}
+          >
+            {again}
+          </span>
+        )}
+      </div>
+      <Quote mine>{f.quote_user}</Quote>
+      <p style={{ margin: "8px 0 0", fontSize: 14, lineHeight: 1.7 }}>{f.explanation}</p>
+      {f.quote_source && (
+        <div style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
+          원문{f.source_verified === null ? " (PDF · 위치 확인 못 함)" : ""}
+          <Quote>{f.quote_source}</Quote>
+        </div>
+      )}
+      {f.question && (
+        <p style={{ margin: "8px 0 0", fontSize: 14, color: "var(--fg)" }}>→ {f.question}</p>
+      )}
+      {f.suggestion && (
+        <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--muted)" }}>
+          고쳐 보기: {f.suggestion}
+        </p>
+      )}
+
+      {status === "proposed" && !writing && (
+        <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+          <button className="btn" disabled={saving} onClick={() => decide("accepted")}>
+            맞다
+          </button>
+          <button className="btn" disabled={saving} onClick={() => setWriting(true)}>
+            아니다
+          </button>
+        </div>
+      )}
+      {writing && (
+        <form
+          style={{ marginTop: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (note.trim()) void decide("rejected", note);
+          }}
+        >
+          <label htmlFor={`note-${f.id}`} style={{ fontSize: 13, color: "var(--fg-2)" }}>
+            왜 아닌가요? 이 반론은 다음 분석에 함께 보냅니다.
+          </label>
+          <textarea
+            id={`note-${f.id}`}
+            rows={3}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            style={{
+              marginTop: 6,
+              width: "100%",
+              padding: 10,
+              border: "1px solid var(--border-strong)",
+              borderRadius: 8,
+              fontSize: 14,
+              lineHeight: 1.6,
+            }}
+          />
+          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button className="btn btn-primary" disabled={saving || !note.trim()} type="submit">
+              반론 남기기
+            </button>
+            <button className="btn" type="button" onClick={() => setWriting(false)}>
+              취소
+            </button>
+          </div>
+        </form>
+      )}
+      {status !== "proposed" && (
+        <div
+          style={{
+            display: "flex",
+            gap: 12,
+            alignItems: "baseline",
+            marginTop: 12,
+            fontSize: 13,
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ color: status === "accepted" ? "var(--green)" : "var(--fg-2)" }}>
+            {STATUS_LABEL[status]}
+          </span>
+          {status === "rejected" && note && (
+            <span style={{ color: "var(--muted)", flex: 1 }}>반론: {note}</span>
+          )}
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => decide("proposed")}
+            style={{
+              border: 0,
+              background: "none",
+              padding: 0,
+              color: "var(--blue)",
+              font: "inherit",
+              cursor: "pointer",
+            }}
+          >
+            답 바꾸기
+          </button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" style={{ margin: "8px 0 0", color: "var(--red)", fontSize: 13 }}>
+          {error}
+        </p>
+      )}
+    </article>
   );
 }
 

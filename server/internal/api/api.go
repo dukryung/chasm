@@ -18,6 +18,7 @@ import (
 
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	"github.com/dukryung/chasm/server/internal/store"
 )
@@ -28,9 +29,11 @@ type Server struct {
 	Fetcher *source.Fetcher
 	// Feedback runs the AI coach; nil turns feedback off (404).
 	Feedback *feedback.Service
-	DataDir  string // uploaded PDFs live under DataDir/files
-	WebDir   string // built web app (web/dist); empty = API only
-	Secure   bool   // mark cookies Secure (set when served over HTTPS)
+	// Review answers findings and keeps the pattern dictionary (M3); nil turns it off (404).
+	Review  *review.Service
+	DataDir string // uploaded PDFs live under DataDir/files
+	WebDir  string // built web app (web/dist); empty = API only
+	Secure  bool   // mark cookies Secure (set when served over HTTPS)
 	// Extra host names the server answers to, besides 127.0.0.1, localhost and ::1 (always allowed).
 	// Checking Host blocks DNS rebinding, where a web page renames itself to 127.0.0.1.
 	AllowedHosts []string
@@ -50,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.Handle("GET /api/me", s.requireUser(http.HandlerFunc(s.me)))
 	s.routeEntries(mux)
+	s.routeReview(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "없는 API 입니다")
 	})

@@ -1,16 +1,26 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type Category, type EntrySummary } from "../api";
 import { CategoryPicker, KindBadge, shortDate, StepBoxes, stepFlags } from "../components/bits";
 
-const COLS = "minmax(0, 3fr) 110px 150px 70px";
+const COLS = "minmax(0, 3fr) 110px 180px 70px";
 
 export function Library() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [cat, setCat] = useState<number | null>(null);
   const [entries, setEntries] = useState<EntrySummary[] | null>(null);
   const [error, setError] = useState("");
+  const [params, setParams] = useSearchParams();
+  const pattern = params.get("pattern") ?? "";
+  const [patternName, setPatternName] = useState("");
 
+  useEffect(() => {
+    if (!pattern) return;
+    api
+      .patterns()
+      .then((ps) => setPatternName(ps.find((p) => p.key === pattern)?.name ?? pattern))
+      .catch(() => setPatternName(pattern));
+  }, [pattern]);
   useEffect(() => {
     api
       .categories()
@@ -19,13 +29,13 @@ export function Library() {
   }, []);
   useEffect(() => {
     api
-      .entries(cat ?? undefined)
+      .entries(cat ?? undefined, pattern || undefined)
       .then((es) => {
         setEntries(es);
         setError("");
       })
       .catch(() => setError("목록을 불러오지 못했습니다"));
-  }, [cat]);
+  }, [cat, pattern]);
 
   return (
     <>
@@ -58,6 +68,20 @@ export function Library() {
         </div>
       )}
 
+      {pattern && (
+        <div
+          className="rise"
+          style={{ marginTop: 16, display: "flex", gap: 10, alignItems: "center", fontSize: 14 }}
+        >
+          <span style={{ color: "var(--fg-2)" }}>
+            사고 패턴 <strong style={{ color: "var(--fg)" }}>{patternName}</strong> 이 나온 글
+          </span>
+          <button className="btn" onClick={() => setParams({})}>
+            거르기 해제
+          </button>
+        </div>
+      )}
+
       {error && (
         <p role="alert" style={{ color: "var(--red)" }}>
           {error}
@@ -75,7 +99,11 @@ export function Library() {
           }}
         >
           <p style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>
-            {cat ? "이 카테고리에는 아직 글이 없어요" : "아직 읽은 글이 없어요"}
+            {pattern
+              ? "조건에 맞는 글이 없어요"
+              : cat
+                ? "이 카테고리에는 아직 글이 없어요"
+                : "아직 읽은 글이 없어요"}
           </p>
           <p style={{ margin: "8px 0 0", color: "var(--fg-2)", fontSize: 14 }}>
             링크·텍스트·PDF 로 첫 글을 넣어 보세요.
@@ -162,7 +190,25 @@ export function Library() {
                   </span>
                 </span>
                 <span style={{ fontSize: 13, color: "var(--fg-2)" }}>{e.category ?? "—"}</span>
-                <StepBoxes flags={stepFlags(e)} />
+                <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <StepBoxes flags={stepFlags(e)} />
+                  {e.to_review > 0 && (
+                    <span
+                      title={`답하지 않은 지적 ${e.to_review}개`}
+                      aria-label={`답하지 않은 지적 ${e.to_review}개`}
+                      style={{
+                        fontFamily: "var(--mono)",
+                        fontSize: 11,
+                        padding: "1px 6px",
+                        borderRadius: 999,
+                        background: "var(--blue)",
+                        color: "var(--bg)",
+                      }}
+                    >
+                      {e.to_review}
+                    </span>
+                  )}
+                </span>
                 <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)" }}>
                   {shortDate(e.updated_at)}
                 </span>
@@ -172,18 +218,5 @@ export function Library() {
         </section>
       )}
     </>
-  );
-}
-
-export function Patterns() {
-  return (
-    <div className="rise">
-      <h1 style={{ margin: 0, fontSize: 32, fontWeight: 600, letterSpacing: "-0.03em" }}>
-        사고 패턴
-      </h1>
-      <p style={{ margin: "8px 0 0", color: "var(--muted)" }}>
-        인정한 지적이 쌓이면 여기에서 재발과 개선을 보여 줍니다 (M3).
-      </p>
-    </div>
   );
 }

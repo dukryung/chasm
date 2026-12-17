@@ -280,7 +280,7 @@ func (s *Server) listEntries(w http.ResponseWriter, r *http.Request) {
 			cat = id
 		}
 	}
-	es, err := s.Store.Entries(r.Context(), UserID(r), cat)
+	es, err := s.Store.Entries(r.Context(), UserID(r), cat, r.URL.Query().Get("pattern"))
 	if err != nil {
 		s.storeError(w, err)
 		return

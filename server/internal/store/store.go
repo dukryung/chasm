@@ -150,7 +150,8 @@ type EntrySummary struct {
 	CategoryID *int64   `json:"category_id"`
 	Category   *string  `json:"category"`
 	Status     string   `json:"status"`
-	Filled     []string `json:"filled"` // fields with text
+	Filled     []string `json:"filled"`    // fields with text
+	ToReview   int      `json:"to_review"` // findings not answered yet
 	CreatedAt  string   `json:"created_at"`
 	UpdatedAt  string   `json:"updated_at"`
 }
@@ -214,11 +215,13 @@ func (s *Store) CreateEntry(ctx context.Context, uid int64, n NewEntry) (int64, 
 	return id, tx.Commit()
 }
 
-// Entries lists the user's entries, newest first; categoryID 0 = all, -1 = without category.
-func (s *Store) Entries(ctx context.Context, uid, categoryID int64) ([]EntrySummary, error) {
+// Entries lists the user's entries, newest first; categoryID 0 = all, -1 = without category;
+// pattern, if set, keeps entries with a live finding of that pattern that was not rebutted.
+func (s *Store) Entries(ctx context.Context, uid, categoryID int64, pattern string) ([]EntrySummary, error) {
 	q := `SELECT e.id, s.title, s.kind, COALESCE(s.url, ''), COALESCE(s.pages, 0), e.category_id, c.name, e.status,
 			e.created_at, e.updated_at,
-			(SELECT GROUP_CONCAT(DISTINCT t.field) FROM entry_texts t WHERE t.entry_id = e.id AND t.body <> '')
+			(SELECT GROUP_CONCAT(DISTINCT t.field) FROM entry_texts t WHERE t.entry_id = e.id AND t.body <> ''),
+			(SELECT COUNT(*) FROM live_findings f WHERE f.entry_id = e.id AND f.status = 'proposed')
 		FROM entries e JOIN sources s ON s.id = e.source_id AND s.user_id = e.user_id
 		LEFT JOIN categories c ON c.id = e.category_id AND c.user_id = e.user_id
 		WHERE e.user_id = ?`
@@ -229,6 +232,11 @@ func (s *Store) Entries(ctx context.Context, uid, categoryID int64) ([]EntrySumm
 		args = append(args, categoryID)
 	case categoryID == -1:
 		q += ` AND e.category_id IS NULL`
+	}
+	if pattern != "" {
+		q += ` AND EXISTS (SELECT 1 FROM live_findings f JOIN patterns p ON p.id = f.pattern_id
+			WHERE f.entry_id = e.id AND f.status <> 'rejected' AND p.key = ? AND (p.user_id IS NULL OR p.user_id = e.user_id))`
+		args = append(args, pattern)
 	}
 	q += ` ORDER BY e.updated_at DESC, e.id DESC`
 	rows, err := s.DB.QueryContext(ctx, q, args...)
@@ -242,7 +250,7 @@ func (s *Store) Entries(ctx context.Context, uid, categoryID int64) ([]EntrySumm
 		var u string
 		var filled sql.NullString
 		if err := rows.Scan(&e.ID, &e.Title, &e.Kind, &u, &e.Pages, &e.CategoryID, &e.Category, &e.Status,
-			&e.CreatedAt, &e.UpdatedAt, &filled); err != nil {
+			&e.CreatedAt, &e.UpdatedAt, &filled, &e.ToReview); err != nil {
 			return nil, err
 		}
 		e.Site = siteOf(u)

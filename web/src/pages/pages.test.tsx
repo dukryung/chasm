@@ -29,6 +29,7 @@ const summary: EntrySummary = {
   category: "경제",
   status: "draft",
   filled: ["intent"],
+  to_review: 0,
   created_at: "2026-12-15T09:00:00Z",
   updated_at: "2026-12-15T09:00:00Z",
 };

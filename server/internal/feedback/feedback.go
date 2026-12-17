@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dukryung/chasm/server/internal/ai"
+	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/store"
 )
 
@@ -33,6 +34,8 @@ type Service struct {
 	AI      ai.Runner
 	DataDir string
 	Log     *slog.Logger
+	// Review supplies the user's rebuttals (sent with each analysis) and recurrence counts.
+	Review *review.Service
 
 	mu     sync.Mutex // guards closed, wg.Add and the one-run-at-a-time check
 	closed bool
@@ -131,6 +134,11 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 		return 0, err
 	}
 	m := material{Title: e.Title, Kind: e.Kind, URL: e.URL, Text: e.Text, HasPDF: e.Kind == "pdf" && e.FilePath != ""}
+	if s.Review != nil {
+		if m.Rebuttals, err = s.Review.Rebuttals(ctx, uid, rebuttalLimit); err != nil {
+			return 0, err
+		}
+	}
 	var req ai.Request
 	var past []pastEntry
 	if stage == "A" {
@@ -251,10 +259,23 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		if f.SourceVerified != nil {
 			verified = *f.SourceVerified
 		}
-		if _, err := tx.Exec(`INSERT INTO findings(entry_id, feedback_id, pattern_id, quote_user, quote_source,
+		res, err := tx.Exec(`INSERT INTO findings(entry_id, feedback_id, pattern_id, quote_user, quote_source,
 			explanation, suggestion, confidence, field, question, source_verified) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 			j.entry.ID, j.id, pid, f.MyQuote, nullIfEmpty(f.SourceQuote), f.Explanation, nullIfEmpty(f.Suggestion),
-			f.Confidence, f.Field, nullIfEmpty(f.Question), verified); err != nil {
+			f.Confidence, f.Field, nullIfEmpty(f.Question), verified)
+		if err != nil {
+			return err
+		}
+		// The same pattern on the same sentence as the previous feedback of this stage: the user's
+		// answer to it (if any; an undone answer stays undone) moves to the new finding, so it is not
+		// asked or counted twice. A different sentence is a new finding to answer.
+		fid, _ := res.LastInsertId()
+		const prev = `FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
+			WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.quote_user = ? AND o.feedback_id <> ?
+			ORDER BY o.id DESC LIMIT 1`
+		if _, err := tx.Exec(`UPDATE findings SET (status, user_note, decided_at) = (SELECT o.status, o.user_note, o.decided_at `+prev+`)
+			WHERE id = ? AND (SELECT o.status `+prev+`) <> 'proposed'`,
+			j.entry.ID, j.stage, pid, f.MyQuote, j.id, fid, j.entry.ID, j.stage, pid, f.MyQuote, j.id); err != nil {
 			return err
 		}
 	}
@@ -292,7 +313,9 @@ type FindingRow struct {
 	Suggestion     string  `json:"suggestion"`
 	Confidence     float64 `json:"confidence"`
 	Status         string  `json:"status"`
-	// How many earlier entries of this user had an accepted finding of the same pattern (M3 fills it in).
+	Note           string  `json:"note"` // the user's rebuttal
+	// Earlier entries where the user accepted this pattern.
+	Recurrence *review.Recurrence `json:"recurrence,omitempty"`
 }
 
 type Feedback struct {
@@ -380,7 +403,7 @@ func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, 
 	f.Findings = []FindingRow{}
 	rows, err := s.DB.QueryContext(ctx, `SELECT f.id, p.key, p.name, COALESCE(f.field, ''), f.quote_user,
 		COALESCE(f.quote_source, ''), f.source_verified, f.explanation, COALESCE(f.question, ''), COALESCE(f.suggestion, ''),
-		COALESCE(f.confidence, 0), f.status
+		COALESCE(f.confidence, 0), f.status, COALESCE(f.user_note, '')
 		FROM findings f JOIN patterns p ON p.id = f.pattern_id JOIN entries e ON e.id = f.entry_id
 		WHERE f.feedback_id = ? AND e.user_id = ? ORDER BY f.id`, f.ID, uid)
 	if err != nil {
@@ -391,7 +414,7 @@ func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, 
 		var r FindingRow
 		var verified sql.NullBool
 		if err := rows.Scan(&r.ID, &r.Pattern, &r.PatternName, &r.Field, &r.QuoteUser, &r.QuoteSource, &verified,
-			&r.Explanation, &r.Question, &r.Suggestion, &r.Confidence, &r.Status); err != nil {
+			&r.Explanation, &r.Question, &r.Suggestion, &r.Confidence, &r.Status, &r.Note); err != nil {
 			return nil, err
 		}
 		if verified.Valid {
@@ -399,7 +422,18 @@ func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, 
 		}
 		f.Findings = append(f.Findings, r)
 	}
-	return &f, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if s.Review != nil {
+		for i := range f.Findings {
+			if f.Findings[i].Recurrence, err = s.Review.Recurrence(ctx, uid, entryID, f.Findings[i].Pattern); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &f, nil
 }
 
 // ---- inputs ----
@@ -433,6 +467,9 @@ func keys(ps []pattern) []string {
 // pastEntries are the user's latest other entries in the same category with ③ written: feedback B
 // looks for contradictions with them. Without a category, the latest entries of any category.
 const pastLimit, pastRunes = 5, 1500
+
+// rebuttalLimit is how many recent rebuttals each analysis is shown.
+const rebuttalLimit = 8
 
 func (s *Service) pastEntries(ctx context.Context, uid int64, e *store.Entry) ([]pastEntry, error) {
 	q := `SELECT e.id, s.title, e.created_at, t.body FROM entries e

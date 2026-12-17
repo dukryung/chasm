@@ -4,7 +4,8 @@ import { api } from "./api";
 import { AppShell } from "./components/AppShell";
 import { Login } from "./pages/Login";
 import { EntryPage } from "./pages/EntryPage";
-import { Library, Patterns } from "./pages/Library";
+import { Library } from "./pages/Library";
+import { Patterns } from "./pages/Patterns";
 import { NewEntry } from "./pages/NewEntry";
 
 type Auth = "checking" | "in" | "out";
