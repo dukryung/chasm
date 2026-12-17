@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 /**
  * chasm's logo: a Möbius strip laid out as an infinity sign — a band that runs along a figure
  * eight with one half twist, so it has a single surface and a single edge. Rendered in 3D on a
- * canvas: it sways, a light runs along the band and a bloom glows around it. With reduced motion
+ * canvas: it holds still while a light runs along the band and a bloom glows around it. With reduced motion
  * it is a still frame.
  */
 
@@ -89,10 +89,10 @@ type Frame = {
 export function frameAt(t: number, hero: boolean): Frame {
   const reveal = hero ? Math.min(1, t / 1.8) : 1;
   return {
-    // It faces the viewer and sways, so the eight and its twist stay readable.
-    spin: 0.06 * Math.sin(t * 0.3),
-    tilt: 0.42 + 0.1 * Math.sin(t * 0.45),
-    yaw: 0.38 * Math.sin(t * (hero ? 0.32 : 0.45)),
+    // It holds still, facing the viewer; only the light and the colours move.
+    spin: 0,
+    tilt: 0.42,
+    yaw: 0.2,
     reveal: 1 - (1 - reveal) ** 3, // ease out
     light: t * 1.5,
     hue: t * 0.04, // colours flow slowly around the band
@@ -102,8 +102,8 @@ export function frameAt(t: number, hero: boolean): Frame {
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: Frame, hero: boolean) {
   const nu = hero ? 220 : 96;
   const nv = hero ? 8 : 3;
-  // Fit the strip in any pose (perspective adds up to ~25%).
-  const k = Math.min((0.44 * w) / (A + W), (0.44 * h) / (B + W)) / 1.12;
+  // The pose is fixed, so the strip can fill the canvas, leaving room for the glow.
+  const k = Math.min((0.47 * w) / (A + W), (0.44 * h) / (B + W));
   const cx = w / 2;
   const cy = h / 2;
   const [cs, ss] = [Math.cos(f.spin), Math.sin(f.spin)];
