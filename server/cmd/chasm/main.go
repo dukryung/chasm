@@ -121,6 +121,8 @@ func serve() error {
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")
+		// The session cookie is Secure on these names: plain http to them cannot keep a login.
+		log.Info("CHASM_HOSTS 의 주소는 HTTPS 로 들어온다고 봅니다 (로그인 쿠키 Secure)", "hosts", h)
 	}
 	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)

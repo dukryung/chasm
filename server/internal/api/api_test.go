@@ -382,3 +382,35 @@ func TestOldUserGetsAnID(t *testing.T) {
 		t.Errorf("login: %d", r.StatusCode)
 	}
 }
+
+func TestCookieIsSecureAwayFromThisMachine(t *testing.T) {
+	conn, err := db.Open(context.Background(), ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	store := &auth.Store{DB: conn}
+	if err := store.SetPassword(context.Background(), "owner", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Auth: store, AllowedHosts: []string{"chasm.tail1234.ts.net"}}).Handler()
+	login := func(host string) *http.Cookie {
+		req := httptest.NewRequest(http.MethodPost, "/api/login",
+			strings.NewReader(`{"username":"owner","password":"correct horse"}`))
+		req.Host = host
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		cs := rec.Result().Cookies()
+		if rec.Code != http.StatusOK || len(cs) != 1 {
+			t.Fatalf("login via %s: %d %v", host, rec.Code, cs)
+		}
+		return cs[0]
+	}
+	if c := login("chasm.tail1234.ts.net"); !c.Secure {
+		t.Errorf("cookie over the Tailscale name is not Secure")
+	}
+	if c := login("127.0.0.1:8081"); c.Secure {
+		t.Errorf("cookie on this machine is Secure; plain http would drop it")
+	}
+}

@@ -30,7 +30,20 @@ cd server && go run ./cmd/chasm serve        # ../web/dist 를 함께 서빙
 | `CHASM_CLAUDE` | `claude` | 피드백에 쓰는 Claude Code CLI. 서버를 띄우는 사용자가 로그인돼 있어야 함 |
 | `CHASM_AI_MODEL` | `opus` | 피드백 모델 (`claude --model` 값) |
 | `CHASM_AI_EFFORT` | `high` | 피드백 effort (low·medium·high·xhigh·max) |
-| `CHASM_HOSTS` | (없음) | 로컬 주소 외에 더 응답할 호스트 이름, 쉼표로 구분. 로컬(127.0.0.1·localhost·::1)은 늘 허용 (DNS rebinding 방어) |
+| `CHASM_HOSTS` | (없음) | 로컬 주소 외에 더 응답할 호스트 이름, 쉼표로 구분. 로컬(127.0.0.1·localhost·::1)은 늘 허용 (DNS rebinding 방어). 이 이름들로는 HTTPS 로 들어온다고 보고 로그인 쿠키에 Secure 를 붙인다 |
+
+## 밖에서 쓰기 (Tailscale, 내 기기만)
+서버는 이 Mac 에서 돈다 (AI 피드백이 이 Mac 에 로그인된 `claude` CLI 를 쓰기 때문). 인터넷에 공개하지 않고,
+같은 Tailscale 계정에 로그인한 내 기기에서만 HTTPS 로 들어온다.
+
+```sh
+server/deploy/install-launchd.sh             # 로그인 때 자동 시작, 멈추면 다시 켬, 전원 연결 중엔 잠자기 막음
+tailscale serve --bg 8081                    # https://<맥 이름>.<tailnet>.ts.net → 127.0.0.1:8081
+server/deploy/install-launchd.sh uninstall   # 끄기
+```
+- Tailscale 을 먼저 켜고 설치한다. 설치 스크립트는 서버와 웹을 빌드하고, `CHASM_HOSTS` 에 이 Mac 의 Tailscale 이름을 넣는다. 코드를 받은 뒤 다시 돌리면 갱신된다.
+- 로그: `~/Library/Logs/chasm.log`. 덮개를 닫으면 Mac 이 잠들어 접속이 끊긴다 (전원 연결 + 외부 모니터일 때는 유지).
+- 휴대폰·다른 컴퓨터에는 Tailscale 앱을 깔고 같은 계정으로 로그인한다.
 
 ## 검사
 ```sh

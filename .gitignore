@@ -12,3 +12,6 @@ server/data/
 web/node_modules/
 web/dist/
 *.tsbuildinfo
+
+# built binary (server/deploy/install-launchd.sh)
+server/bin/
