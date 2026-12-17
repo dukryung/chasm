@@ -116,19 +116,6 @@ textarea {
 }
 
 /* 움직임 */
-@keyframes inf-flow {
-  to {
-    stroke-dashoffset: -100;
-  }
-}
-@keyframes inf-draw {
-  from {
-    stroke-dashoffset: 100;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
 @keyframes rise {
   from {
     opacity: 0;

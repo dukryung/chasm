@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { App } from "./App";
-import { infinityPath } from "./components/InfinityLogo";
+import { mobius } from "./components/MobiusLogo";
 import { mockFetch } from "./testutil";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -63,15 +63,10 @@ test("logout returns to the login screen", async () => {
   expect(await screen.findByPlaceholderText("비밀번호")).toBeInTheDocument();
 });
 
-test("infinity path is closed and symmetric", () => {
-  const nums = infinityPath(8).replace(/[MLZ]/g, " ").trim().split(/\s+/).map(Number);
-  const pts = Array.from({ length: nums.length / 2 }, (_, i) => [nums[2 * i], nums[2 * i + 1]]);
-  expect(pts[0]).toEqual(pts.at(-1));
-  expect(pts[0][0] + pts[4][0]).toBeCloseTo(100); // left and right tips mirror around x=50
-  for (const [x, y] of pts) {
-    expect(x).toBeGreaterThanOrEqual(0);
-    expect(x).toBeLessThanOrEqual(100);
-    expect(y).toBeGreaterThanOrEqual(0);
-    expect(y).toBeLessThanOrEqual(50);
+test("the logo is a Möbius strip: going once around flips the band", () => {
+  for (const v of [-0.4, 0, 0.3]) {
+    const start = mobius(0, v);
+    const end = mobius(2 * Math.PI, -v); // one lap later, the other edge
+    start.forEach((c, i) => expect(c).toBeCloseTo(end[i]));
   }
 });

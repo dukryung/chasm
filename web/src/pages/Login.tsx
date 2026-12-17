@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { InfinityLogo } from "../components/InfinityLogo";
+import { MobiusLogo } from "../components/MobiusLogo";
 import { api, ApiError } from "../api";
 
 export function Login({ onLogin }: { onLogin: () => void }) {
@@ -64,11 +64,12 @@ export function Login({ onLogin }: { onLogin: () => void }) {
               borderRadius: "50%",
               background: "radial-gradient(closest-side, #7c3aed55, #2563eb33 55%, transparent)",
               filter: "blur(40px)",
+              transform: "translate(-50%, -50%)", // also when the animation is off (reduced motion)
               animation: "glow 6s ease-in-out infinite",
             }}
           />
           <div role="img" aria-label="chasm 로고" style={{ position: "relative" }}>
-            <InfinityLogo size={360} variant="hero" />
+            <MobiusLogo size={380} variant="hero" />
           </div>
         </div>
         <h1
