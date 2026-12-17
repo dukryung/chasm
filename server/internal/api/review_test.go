@@ -171,10 +171,41 @@ func TestAnswerSurvivesRerun(t *testing.T) {
 	if list[0].ToReview != 0 {
 		t.Errorf("to_review %d", list[0].ToReview)
 	}
-	a.do("PATCH", fmt.Sprintf("/api/findings/%d", f.ID), map[string]string{"status": "proposed"}, nil)
+	// The rebuttal reaches the AI once, not once per rerun.
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	calls := a.ai.Calls()
+	if n := strings.Count(calls[len(calls)-1].Prompt, "근거를 일부러 찾았다"); n != 1 {
+		t.Errorf("rebuttal sent %d times", n)
+	}
+
+	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e), nil, &st)
+	a.do("PATCH", fmt.Sprintf("/api/findings/%d", st.A.Findings[0].ID), map[string]string{"status": "proposed"}, nil)
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e), nil, &st)
 	if g := st.A.Findings[0]; g.Status != "proposed" || g.Note != "근거를 일부러 찾았다" {
 		t.Errorf("undo lost the note: %+v", g)
+	}
+	// An undone answer stays undone after another rerun.
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	if s := a.stats("")["confirmation"]; s.Proposed != 1 || s.Rejected != 0 {
+		t.Errorf("undone answer came back: %+v", s)
+	}
+}
+
+// The same pattern on a different sentence is a new finding: the old answer is not attached to it.
+func TestAnswerNotCarriedToAnotherSentence(t *testing.T) {
+	a := newApp(t)
+	a.ai.Fn = fakeCoach
+	e, fid := a.entryWithA(nil)
+	a.do("PATCH", fmt.Sprintf("/api/findings/%d", fid), map[string]string{"status": "accepted"}, nil)
+	if _, err := a.store.DB.Exec(`UPDATE findings SET quote_user = '예전에 짚은 다른 문장' WHERE id = ?`, fid); err != nil {
+		t.Fatal(err)
+	}
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.fb.Wait()
+	if s := a.stats("")["confirmation"]; s.Accepted != 1 || s.Proposed != 1 {
+		t.Errorf("stats: %+v", s)
 	}
 }
 

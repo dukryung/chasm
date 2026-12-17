@@ -83,7 +83,7 @@ type Rebuttal struct {
 // them so it does not repeat the same misreading.
 func (s *Service) Rebuttals(ctx context.Context, uid int64, limit int) ([]Rebuttal, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT p.key, p.name, f.quote_user, f.explanation, f.user_note
-		FROM findings f JOIN entries e ON e.id = f.entry_id JOIN patterns p ON p.id = f.pattern_id
+		FROM live_findings f JOIN entries e ON e.id = f.entry_id JOIN patterns p ON p.id = f.pattern_id
 		WHERE e.user_id = ? AND f.status = 'rejected' AND COALESCE(f.user_note, '') <> ''
 		ORDER BY f.decided_at DESC, f.id DESC LIMIT ?`, uid, limit)
 	if err != nil {

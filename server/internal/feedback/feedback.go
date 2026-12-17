@@ -250,7 +250,6 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		res.CostUSD, took.Milliseconds(), now(), j.id); err != nil {
 		return err
 	}
-	carried := map[int64]bool{}
 	for _, f := range findings {
 		pid, ok := ids[f.Pattern]
 		if !ok {
@@ -267,20 +266,17 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		if err != nil {
 			return err
 		}
-		// The user already answered this pattern for this entry and stage: the answer moves to the
-		// first new finding of the pattern, so it is not asked (and counted) twice.
-		if !carried[pid] {
-			carried[pid] = true
-			fid, _ := res.LastInsertId()
-			if _, err := tx.Exec(`UPDATE findings SET (status, user_note, decided_at) = (
-					SELECT o.status, o.user_note, o.decided_at FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
-					WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.status <> 'proposed' AND o.id <> ?
-					ORDER BY o.id DESC LIMIT 1)
-				WHERE id = ? AND EXISTS (SELECT 1 FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
-					WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.status <> 'proposed' AND o.id <> ?)`,
-				j.entry.ID, j.stage, pid, fid, fid, j.entry.ID, j.stage, pid, fid); err != nil {
-				return err
-			}
+		// The same pattern on the same sentence as the previous feedback of this stage: the user's
+		// answer to it (if any; an undone answer stays undone) moves to the new finding, so it is not
+		// asked or counted twice. A different sentence is a new finding to answer.
+		fid, _ := res.LastInsertId()
+		const prev = `FROM findings o JOIN feedbacks ob ON ob.id = o.feedback_id
+			WHERE o.entry_id = ? AND ob.stage = ? AND o.pattern_id = ? AND o.quote_user = ? AND o.feedback_id <> ?
+			ORDER BY o.id DESC LIMIT 1`
+		if _, err := tx.Exec(`UPDATE findings SET (status, user_note, decided_at) = (SELECT o.status, o.user_note, o.decided_at `+prev+`)
+			WHERE id = ? AND (SELECT o.status `+prev+`) <> 'proposed'`,
+			j.entry.ID, j.stage, pid, f.MyQuote, j.id, fid, j.entry.ID, j.stage, pid, f.MyQuote, j.id); err != nil {
+			return err
 		}
 	}
 	status := "a_done"
