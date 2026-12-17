@@ -33,7 +33,7 @@ type Server struct {
 	Review  *review.Service
 	DataDir string // uploaded PDFs live under DataDir/files
 	WebDir  string // built web app (web/dist); empty = API only
-	Secure  bool   // mark cookies Secure (set when served over HTTPS)
+	Secure  bool   // mark cookies Secure on every host (otherwise only on hosts other than this machine)
 	// Extra host names the server answers to, besides 127.0.0.1, localhost and ::1 (always allowed).
 	// Checking Host blocks DNS rebinding, where a web page renames itself to 127.0.0.1.
 	AllowedHosts []string
@@ -81,6 +81,21 @@ func (s *Server) guardHost(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// secure reports whether the session cookie gets the Secure flag. Hosts other than this machine
+// (CHASM_HOSTS, e.g. a Tailscale name behind `tailscale serve`) are reached over HTTPS, so the
+// cookie never travels in clear text there; 127.0.0.1 and localhost stay plain HTTP.
+func (s *Server) secure(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	switch strings.ToLower(strings.Trim(host, "[]")) {
+	case "127.0.0.1", "localhost", "::1":
+		return s.Secure
+	}
+	return true
 }
 
 // guardOrigin rejects state-changing requests from other sites (CSRF): they must send JSON and,
@@ -185,7 +200,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: token, Path: "/", Expires: expires,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.Secure})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -197,7 +212,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.Secure})
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
