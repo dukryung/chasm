@@ -95,7 +95,16 @@ func answerB(req ai.Request) (any, error) {
 		"past_conflicts": []any{map[string]any{"entry_id": 999, "earlier_quote": "x", "my_quote": "이번 국면에서는",
 			"question": "?"}},
 		"findings": []any{},
-		"practice": map[string]any{"text": "반대 근거를 먼저 적어 보기", "pattern": "confirmation"},
+		"unconscious": []any{
+			map[string]any{"field": "purpose", "my_quote": "늦었다는 근거를 더 모으려고", "thought": "결론을 정하고 읽기 시작함"},
+			map[string]any{"field": "reflection", "my_quote": "그래도 이번 국면에서는", "thought": "처음 결론으로 돌아감"},
+			map[string]any{"field": "intent", "my_quote": "사용자가 쓰지 않은 문장", "thought": "지어낸 단계"},
+		},
+		"weaknesses": []any{map[string]any{"point": "기준을 밝히지 않음", "my_quote": "늦었다고 본다"},
+			map[string]any{"point": "지어낸 인용", "my_quote": "없는 문장입니다"}},
+		"strengths": []any{map[string]any{"point": "다시 읽고 고침", "my_quote": "다시 읽으니"}},
+		"practices": []any{map[string]any{"title": "반대 근거 먼저", "how": "①을 쓴 뒤 반대 근거를 하나 찾는다",
+			"pattern": "confirmation"}},
 	}, nil
 }
 
@@ -172,10 +181,23 @@ func TestFeedbackFlow(t *testing.T) {
 	var b struct {
 		PastConflicts []any `json:"past_conflicts"`
 		Claims        []any `json:"claims"`
+		Unconscious   []struct {
+			Field string `json:"field"`
+		} `json:"unconscious"`
+		Weaknesses []any `json:"weaknesses"`
+		Strengths  []any `json:"strengths"`
+		Practices  []struct {
+			Title string `json:"title"`
+		} `json:"practices"`
 	}
 	json.Unmarshal(st.B.Result, &b)
 	if len(b.PastConflicts) != 0 || len(b.Claims) != 1 {
 		t.Errorf("B checks: %+v", b)
+	}
+	// Steps and points whose quote is not in my texts are dropped; the order of the steps stays.
+	if len(b.Unconscious) != 2 || b.Unconscious[0].Field != "purpose" || b.Unconscious[1].Field != "reflection" ||
+		len(b.Weaknesses) != 1 || len(b.Strengths) != 1 || len(b.Practices) != 1 || b.Practices[0].Title != "반대 근거 먼저" {
+		t.Errorf("closing part: %+v", b)
 	}
 	// B was told about A.
 	calls := a.ai.Calls()

@@ -197,8 +197,9 @@ test("①② autosave, feedback A opens ③", async () => {
   const ask = await screen.findByRole("button", { name: "피드백 A 받기" });
   expect(ask).toBeDisabled();
 
-  await user.type(screen.getByLabelText("① 화자가 말하려는 것"), "늦은 인하는 실패라는 주장");
-  await user.type(screen.getByLabelText("② 이 글에서 얻고 싶은 것"), "금리 경로 판단");
+  expect(screen.queryByLabelText("② 화자가 말하려는 것")).not.toBeInTheDocument();
+  await user.type(screen.getByLabelText("① 이 글에서 얻고 싶은 것"), "금리 경로 판단");
+  await user.type(screen.getByLabelText("② 화자가 말하려는 것"), "늦은 인하는 실패라는 주장");
   expect(screen.queryByLabelText("③ 나의 생각")).not.toBeInTheDocument();
 
   await waitFor(() => expect(screen.getByText("자동 저장됨")).toBeInTheDocument(), {

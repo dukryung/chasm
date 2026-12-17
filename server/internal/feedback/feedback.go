@@ -1,4 +1,5 @@
-// Package feedback runs the AI coach: feedback A (after ① and ②), feedback B (after ③) and the
+// Package feedback runs the AI coach: feedback A (after ① my purpose and ② the author's intent),
+// feedback B (after ③, the closing feedback) and the
 // category suggestion. A run takes a minute or two, so it is a background job whose state lives
 // in the feedbacks table; the page polls it.
 package feedback
@@ -97,7 +98,7 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 		texts[f] = strings.TrimSpace(e.Texts[f].Body)
 	}
 	if texts["intent"] == "" || texts["purpose"] == "" {
-		return 0, fmt.Errorf("%w: ① 화자의 의도와 ② 나의 목적을 먼저 써 주세요", ErrNotReady)
+		return 0, fmt.Errorf("%w: ① 나의 목적과 ② 화자의 의도를 먼저 써 주세요", ErrNotReady)
 	}
 	var aSummary string
 	if stage == "B" {
@@ -513,7 +514,7 @@ func summarizeA(raw json.RawMessage) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "글의 의도(AI): %s\n①과 글의 일치: %s\n②의 적합성: %s", a.AuthorIntent, a.Reading.Match, a.Purpose.Fit)
+	fmt.Fprintf(&b, "글의 의도(AI): %s\n②(내가 읽은 의도)와 글의 일치: %s\n①(나의 목적)의 적합성: %s", a.AuthorIntent, a.Reading.Match, a.Purpose.Fit)
 	if a.Purpose.Problem != "" {
 		fmt.Fprintf(&b, " — %s", a.Purpose.Problem)
 	}

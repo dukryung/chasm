@@ -107,7 +107,12 @@ export type ResultB = {
     title?: string;
     date?: string;
   }[];
-  practice: { text: string; pattern: string };
+  // The closing part (feedbacks made before it was added have none of these, only `practice`).
+  unconscious?: { field: Field; my_quote: string; thought: string }[];
+  weaknesses?: Point[];
+  strengths?: Point[];
+  practices?: { title: string; how: string; pattern: string }[];
+  practice?: { text: string; pattern: string };
 };
 
 export type Finding = {

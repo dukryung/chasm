@@ -137,7 +137,39 @@ func checkB(b *ResultB, texts map[string]string, src sourceText, past []pastEntr
 		conflicts = append(conflicts, c)
 	}
 	b.PastConflicts = conflicts
+	steps := []FlowStep{}
+	for _, st := range b.Unconscious {
+		if !inField(texts, st.Field, st.MyQuote) {
+			dropped++
+			continue
+		}
+		st.Verified = boolp(true)
+		steps = append(steps, st)
+	}
+	b.Unconscious = steps
+	var d1, d2 int
+	b.Weaknesses, d1 = inAnyField(b.Weaknesses, texts)
+	b.Strengths, d2 = inAnyField(b.Strengths, texts)
+	if b.Practices == nil {
+		b.Practices = []Practice{}
+	}
 	var n int
 	b.Findings, n = checkFindings(b.Findings, texts, src)
-	return dropped + n
+	return dropped + d1 + d2 + n
+}
+
+// inAnyField keeps the points whose my_quote is in one of my three texts.
+func inAnyField(ps []Point, texts map[string]string) ([]Point, int) {
+	out := []Point{}
+	dropped := 0
+	for _, p := range ps {
+		if !inField(texts, "purpose", p.MyQuote) && !inField(texts, "intent", p.MyQuote) &&
+			!inField(texts, "reflection", p.MyQuote) {
+			dropped++
+			continue
+		}
+		p.Verified = boolp(true)
+		out = append(out, p)
+	}
+	return out, dropped
 }
