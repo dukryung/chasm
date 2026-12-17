@@ -3,6 +3,7 @@ import { MobiusLogo } from "../components/MobiusLogo";
 import { api, ApiError } from "../api";
 
 export function Login({ onLogin }: { onLogin: () => void }) {
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -20,7 +21,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     setBusy(true);
     setError("");
     try {
-      await api.login(password);
+      await api.login(username, password);
       onLogin();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "서버에 연결할 수 없습니다");
@@ -101,7 +102,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
             className="card rise"
             style={{ marginTop: 36, padding: 20, textAlign: "left", animationDelay: "1.1s" }}
           >
-            <p style={{ margin: 0, fontWeight: 500 }}>먼저 비밀번호를 정하세요</p>
+            <p style={{ margin: 0, fontWeight: 500 }}>먼저 아이디와 비밀번호를 정하세요</p>
             <p style={{ margin: "8px 0 0", fontSize: 14, color: "var(--fg-2)" }}>
               터미널의 <code style={{ fontFamily: "var(--mono)" }}>server/</code> 에서 실행한 뒤
               새로 고침하세요.
@@ -124,29 +125,48 @@ export function Login({ onLogin }: { onLogin: () => void }) {
           <form
             onSubmit={submit}
             className="rise"
-            style={{ marginTop: 36, display: "flex", gap: 8, animationDelay: "1.1s" }}
+            aria-label="로그인"
+            style={{
+              margin: "36px auto 0",
+              maxWidth: 360,
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              animationDelay: "1.1s",
+            }}
           >
-            <label htmlFor="password" style={{ position: "absolute", left: -9999 }}>
+            <label htmlFor="username" style={HIDDEN}>
+              아이디
+            </label>
+            <input
+              id="username"
+              type="text"
+              autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
+              autoFocus
+              placeholder="아이디"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              style={FIELD}
+            />
+            <label htmlFor="password" style={HIDDEN}>
               비밀번호
             </label>
             <input
               id="password"
               type="password"
               autoComplete="current-password"
-              autoFocus
               placeholder="비밀번호"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              style={{
-                flex: 1,
-                height: 44,
-                padding: "0 14px",
-                borderRadius: 6,
-                border: "1px solid var(--border-strong)",
-                fontSize: 15,
-              }}
+              style={FIELD}
             />
-            <button className="btn btn-primary" style={{ height: 44 }} disabled={busy || !password}>
+            <button
+              className="btn btn-primary"
+              style={{ height: 44, marginTop: 4 }}
+              disabled={busy || !username.trim() || !password}
+            >
               {busy ? "확인 중…" : "들어가기"}
             </button>
           </form>
@@ -160,3 +180,13 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     </div>
   );
 }
+
+const HIDDEN = { position: "absolute", left: -9999 } as const;
+
+const FIELD = {
+  height: 44,
+  padding: "0 14px",
+  borderRadius: 6,
+  border: "1px solid var(--border-strong)",
+  fontSize: 15,
+} as const;

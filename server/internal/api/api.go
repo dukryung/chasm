@@ -164,15 +164,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	var body struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "요청 형식이 잘못됐습니다")
 		return
 	}
-	token, expires, err := s.Auth.Login(r.Context(), body.Password)
+	token, expires, err := s.Auth.Login(r.Context(), body.Username, body.Password)
 	switch {
-	case errors.Is(err, auth.ErrBadPassword):
+	case errors.Is(err, auth.ErrBadLogin):
 		wrongPassword = true
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return

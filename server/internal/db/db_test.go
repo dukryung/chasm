@@ -23,8 +23,8 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	if patterns != 15 {
 		t.Errorf("default patterns = %d, want 15", patterns)
 	}
-	if versions != 4 {
-		t.Errorf("schema_migrations rows = %d, want 4", versions)
+	if versions != 5 {
+		t.Errorf("schema_migrations rows = %d, want 5", versions)
 	}
 
 	// Reopening an existing file keeps data and applies nothing twice.

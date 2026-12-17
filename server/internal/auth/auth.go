@@ -1,7 +1,7 @@
-// Package auth handles the single-password login and cookie sessions.
+// Package auth handles the ID + password login and cookie sessions.
 //
-// chasm starts with one user and no email: the password is set with `chasm set-password`
-// and stored as a bcrypt hash. Sessions are random tokens kept in a cookie; only their
+// chasm starts with one user and no email: the ID and password are set with
+// `chasm set-password`; the password is stored as a bcrypt hash. Sessions are random tokens kept in a cookie; only their
 // sha256 is stored, so a leaked database does not leak live sessions.
 package auth
 
@@ -13,6 +13,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -25,8 +27,9 @@ const (
 )
 
 var (
-	ErrNoUser      = errors.New("비밀번호가 아직 없습니다. `chasm set-password` 로 정하세요")
-	ErrBadPassword = errors.New("비밀번호가 맞지 않습니다")
+	ErrNoUser      = errors.New("계정이 아직 없습니다. `chasm set-password` 로 아이디와 비밀번호를 정하세요")
+	ErrBadLogin    = errors.New("아이디 또는 비밀번호가 맞지 않습니다")
+	ErrBadUsername = errors.New("아이디는 영문 소문자·숫자·._- 로 3~32자여야 합니다")
 	ErrShortPass   = errors.New("비밀번호는 8자 이상이어야 합니다")
 	ErrNoSession   = errors.New("로그인이 필요합니다")
 	timeFormat     = "2006-01-02T15:04:05Z"
@@ -45,9 +48,29 @@ func (s *Store) now() time.Time {
 	return time.Now().UTC()
 }
 
-// SetPassword sets the owner's password, creating the single user if needed.
-// Changing the password signs out every session.
-func (s *Store) SetPassword(ctx context.Context, password string) error {
+var usernameRe = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
+
+// NormalizeUsername lower-cases and checks a login ID.
+func NormalizeUsername(u string) (string, error) {
+	u = strings.ToLower(strings.TrimSpace(u))
+	if !usernameRe.MatchString(u) {
+		return "", ErrBadUsername
+	}
+	return u, nil
+}
+
+// dummyHash is compared against when the ID does not exist, so a wrong ID takes as long as a
+// wrong password and the response time does not tell which IDs exist.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("chasm-no-such-user"), bcryptCost)
+
+// SetPassword sets the password of the user with this ID. With no such user it gives the ID to
+// the first user that has none (from before IDs existed), or creates the user.
+// Changing the password signs out every session of that user.
+func (s *Store) SetPassword(ctx context.Context, username, password string) error {
+	username, err := NormalizeUsername(username)
+	if err != nil {
+		return err
+	}
 	if len([]rune(password)) < MinPassLen {
 		return ErrShortPass
 	}
@@ -61,16 +84,21 @@ func (s *Store) SetPassword(ctx context.Context, password string) error {
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM users ORDER BY id LIMIT 1`).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username = ?`, username).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE username IS NULL ORDER BY id LIMIT 1`).Scan(&id)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.ExecContext(ctx, `INSERT INTO users(password_hash) VALUES (?)`, string(hash)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users(username, password_hash) VALUES (?, ?)`,
+			username, string(hash)); err != nil {
 			return err
 		}
 	case err != nil:
 		return err
 	default:
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, string(hash), id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET username = ?, password_hash = ? WHERE id = ?`,
+			username, string(hash), id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id); err != nil {
@@ -80,26 +108,86 @@ func (s *Store) SetPassword(ctx context.Context, password string) error {
 	return tx.Commit()
 }
 
-// HasUser reports whether a password has been set.
+// What SetPassword will do for an ID.
+type Plan int
+
+const (
+	PlanChange Plan = iota // the account exists: its password changes and its sessions end
+	PlanAdopt              // the user from before IDs existed gets this ID (and keeps their data)
+	PlanCreate             // a new, empty account
+)
+
+// PlanFor tells what SetPassword(username, …) would do, and the IDs that already exist, so the
+// command line can ask before creating a second account (a mistyped ID must not look like a
+// password change).
+func (s *Store) PlanFor(ctx context.Context, username string) (Plan, []string, error) {
+	username, err := NormalizeUsername(username)
+	if err != nil {
+		return 0, nil, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT username FROM users WHERE username IS NOT NULL ORDER BY id`)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	plan := PlanCreate
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return 0, nil, err
+		}
+		ids = append(ids, u)
+		if u == username {
+			plan = PlanChange
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	if plan == PlanCreate {
+		var n int
+		if err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username IS NULL`).Scan(&n); err != nil {
+			return 0, nil, err
+		}
+		if n > 0 {
+			plan = PlanAdopt
+		}
+	}
+	return plan, ids, nil
+}
+
+// HasUser reports whether an account (ID and password) has been set.
 func (s *Store) HasUser(ctx context.Context) (bool, error) {
 	var n int
-	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username IS NOT NULL`).Scan(&n)
 	return n > 0, err
 }
 
-// Login checks the password and returns a new session token for the cookie.
-func (s *Store) Login(ctx context.Context, password string) (token string, expires time.Time, err error) {
-	var id int64
-	var hash string
-	err = s.DB.QueryRowContext(ctx, `SELECT id, password_hash FROM users ORDER BY id LIMIT 1`).Scan(&id, &hash)
-	if errors.Is(err, sql.ErrNoRows) {
+// Login checks the ID and password and returns a new session token for the cookie.
+// A wrong ID and a wrong password give the same error.
+func (s *Store) Login(ctx context.Context, username, password string) (token string, expires time.Time, err error) {
+	if has, err := s.HasUser(ctx); err != nil {
+		return "", time.Time{}, err
+	} else if !has {
 		return "", time.Time{}, ErrNoUser
 	}
-	if err != nil {
-		return "", time.Time{}, err
+	var id int64
+	hash := string(dummyHash)
+	found := false
+	if u, err := NormalizeUsername(username); err == nil {
+		err = s.DB.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username = ?`, u).Scan(&id, &hash)
+		switch {
+		case err == nil:
+			found = true
+		case errors.Is(err, sql.ErrNoRows):
+			hash = string(dummyHash)
+		default:
+			return "", time.Time{}, err
+		}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil {
-		return "", time.Time{}, ErrBadPassword
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || !found {
+		return "", time.Time{}, ErrBadLogin
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
