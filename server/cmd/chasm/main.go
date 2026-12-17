@@ -32,6 +32,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
@@ -116,8 +117,13 @@ func serve() error {
 		return err
 	}
 	defer fb.Close() // runs before closeDB: running jobs record that they stopped
+	pl := &plan.Service{DB: store.DB, AI: fb.AI, Review: rv, Log: log}
+	if err := pl.Start(ctx); err != nil {
+		return err
+	}
+	defer pl.Close()
 
-	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv,
+	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv, Plan: pl,
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")

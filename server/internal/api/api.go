@@ -18,6 +18,7 @@ import (
 
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	"github.com/dukryung/chasm/server/internal/store"
@@ -30,7 +31,9 @@ type Server struct {
 	// Feedback runs the AI coach; nil turns feedback off (404).
 	Feedback *feedback.Service
 	// Review answers findings and keeps the pattern dictionary (M3); nil turns it off (404).
-	Review  *review.Service
+	Review *review.Service
+	// Plan makes the practice plan across all entries; nil turns it off (404).
+	Plan    *plan.Service
 	DataDir string // uploaded PDFs live under DataDir/files
 	WebDir  string // built web app (web/dist); empty = API only
 	Secure  bool   // mark cookies Secure on every host (otherwise only on hosts other than this machine)

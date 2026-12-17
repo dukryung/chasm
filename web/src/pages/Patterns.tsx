@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, type Category, type PatternFinding, type PatternStat } from "../api";
 import { CategoryPicker, shortDate } from "../components/bits";
+import { PracticePlan } from "../components/PracticePlan";
 
 const STATE: Record<string, { label: string; color: string }> = {
   tracking: { label: "추적 중", color: "var(--orange)" },
@@ -52,6 +53,8 @@ export function Patterns() {
           다음 분석에 보냅니다.
         </p>
       </div>
+
+      <PracticePlan />
 
       {categories.length > 0 && (
         <div className="rise" style={{ marginTop: 28, animationDelay: ".05s" }}>
