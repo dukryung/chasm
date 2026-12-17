@@ -23,24 +23,39 @@ const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
  * How far the band has turned at u. Both lobes lie flat toward the viewer; the whole half turn
- * happens on the strand that runs through the crossing (u in 0..π, fastest at the crossing,
- * u = π/2), so the left and right halves mirror each other. twist(u + 2π) = twist(u) + π.
+ * happens close to the crossing (u = π/2 ± TWIST_SPAN), so the lobes and the holes inside them
+ * keep clean, untwisted edges and the left and right halves mirror each other.
+ * twist(u + 2π) = twist(u) + π.
  */
+const TWIST_SPAN = 0.6;
 function twist(u: number): number {
   const laps = Math.floor(u / (2 * Math.PI));
   const x = u - laps * 2 * Math.PI;
-  const turned = x < Math.PI ? x - Math.sin(2 * x) / 2 : Math.PI;
+  const from = Math.PI / 2 - TWIST_SPAN;
+  const to = Math.PI / 2 + TWIST_SPAN;
+  let turned = 0;
+  if (x >= to) turned = Math.PI;
+  else if (x > from) {
+    const s = (x - from) / (to - from); // eases in and out: no kink where the twist starts or ends
+    turned = Math.PI * (s - Math.sin(2 * Math.PI * s) / (2 * Math.PI));
+  }
   return laps * Math.PI + turned;
 }
 
-const A = 1; // half-length of the figure eight
-const B = 0.62; // height of each lobe
+const A = 1.08; // half-length of the figure eight
+const H = 1.8; // stretches the lobes upward so they are round, not flat
+const B = H / (2 * Math.SQRT2); // half-height of the eight: the largest |y| of the centre line
 const LIFT = 0.2; // the two strands pass over and under each other at the crossing
 const W = 0.2; // half-width of the band
 
-/** Centre line: a figure eight (lemniscate of Gerono) crossing itself at u = π/2 and 3π/2. */
+/**
+ * Centre line: a lemniscate of Bernoulli, stretched upward, crossing itself at u = π/2 and 3π/2.
+ * Its lobes are rounded at both ends, so the holes inside the eight are smooth ovals.
+ */
 function centre(u: number): Vec {
-  return [A * Math.cos(u), B * Math.sin(2 * u), LIFT * Math.sin(u)];
+  const s = Math.sin(u);
+  const d = 1 + s * s;
+  return [(A * Math.cos(u)) / d, (H * s * Math.cos(u)) / d, LIFT * s];
 }
 
 /**
