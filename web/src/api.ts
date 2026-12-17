@@ -184,7 +184,8 @@ export type FeedbackState = {
 export const api = {
   health: () => request<{ ok: boolean; password_set: boolean }>("GET", "/api/health"),
   me: () => request<{ user_id: number }>("GET", "/api/me"),
-  login: (password: string) => request<{ ok: true }>("POST", "/api/login", { password }),
+  login: (username: string, password: string) =>
+    request<{ ok: true }>("POST", "/api/login", { username, password }),
   logout: () => request<{ ok: true }>("POST", "/api/logout", {}),
 
   categories: () => request<Category[]>("GET", "/api/categories"),

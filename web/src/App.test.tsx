@@ -15,22 +15,28 @@ const renderApp = () =>
     </MemoryRouter>,
   );
 
-test("logs in with the password and shows the library", async () => {
+test("logs in with ID and password and shows the library", async () => {
   const fetch = mockFetch({
     "GET /api/me": { status: 401, body: { error: "로그인이 필요합니다" } },
     "GET /api/health": { status: 200, body: { ok: true, password_set: true } },
     "POST /api/login": [
-      { status: 401, body: { error: "비밀번호가 맞지 않습니다" } },
+      { status: 401, body: { error: "아이디 또는 비밀번호가 맞지 않습니다" } },
       { status: 200, body: { ok: true } },
     ],
   });
   renderApp();
   const user = userEvent.setup();
 
-  const input = await screen.findByPlaceholderText("비밀번호");
+  const id = await screen.findByLabelText("아이디");
+  const input = screen.getByLabelText("비밀번호");
+  const go = screen.getByRole("button", { name: "들어가기" });
   await user.type(input, "wrong pass");
-  await user.click(screen.getByRole("button", { name: "들어가기" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("비밀번호가 맞지 않습니다");
+  expect(go).toBeDisabled(); // no ID yet
+  await user.type(id, "owner");
+  await user.click(go);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "아이디 또는 비밀번호가 맞지 않습니다",
+  );
 
   await user.clear(input);
   await user.type(input, "correct horse");
@@ -39,7 +45,10 @@ test("logs in with the password and shows the library", async () => {
 
   const login = fetch.mock.calls.filter(([p]) => p === "/api/login").at(-1)!;
   expect(login[1]?.headers).toEqual({ "Content-Type": "application/json" });
-  expect(JSON.parse(String(login[1]?.body))).toEqual({ password: "correct horse" });
+  expect(JSON.parse(String(login[1]?.body))).toEqual({
+    username: "owner",
+    password: "correct horse",
+  });
 });
 
 test("tells how to set a password when none exists", async () => {
@@ -60,7 +69,7 @@ test("logout returns to the login screen", async () => {
   });
   renderApp();
   await userEvent.click(await screen.findByRole("button", { name: "로그아웃" }));
-  expect(await screen.findByPlaceholderText("비밀번호")).toBeInTheDocument();
+  expect(await screen.findByLabelText("아이디")).toBeInTheDocument();
 });
 
 test("the logo is a Möbius strip: going once around flips the band", () => {

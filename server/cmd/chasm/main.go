@@ -1,7 +1,7 @@
 // Command chasm runs the chasm server.
 //
 //	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
-//	chasm set-password   set or change the login password (asks twice, no echo)
+//	chasm set-password   set the login ID and password (password asked twice, no echo)
 //
 // Settings come from the environment: CHASM_ADDR, CHASM_DATA (default data: database and
 // uploaded PDFs), CHASM_DB (default $CHASM_DATA/chasm.db),
@@ -100,7 +100,7 @@ func serve() error {
 		}
 	}
 	if has, err := store.HasUser(ctx); err == nil && !has {
-		log.Warn("비밀번호가 없습니다. 먼저 `go run ./cmd/chasm set-password` 를 실행하세요")
+		log.Warn("계정이 없습니다. 먼저 `go run ./cmd/chasm set-password` 로 아이디와 비밀번호를 정하세요")
 	}
 
 	entries := &storepkg.Store{DB: store.DB}
@@ -150,6 +150,34 @@ func setPassword() error {
 	}
 	defer closeDB()
 
+	fmt.Fprint(os.Stderr, "아이디 (영문 소문자·숫자·._-, 3~32자): ")
+	line, err := stdin.ReadString('\n')
+	if err != nil && line == "" {
+		return err
+	}
+	username, err := auth.NormalizeUsername(line)
+	if err != nil {
+		return err
+	}
+	plan, ids, err := store.PlanFor(ctx, username)
+	if err != nil {
+		return err
+	}
+	switch plan {
+	case auth.PlanChange:
+		fmt.Fprintf(os.Stderr, "계정 %s 의 비밀번호를 바꿉니다.\n", username)
+	case auth.PlanAdopt:
+		fmt.Fprintf(os.Stderr, "기존 계정에 아이디 %s 를 붙입니다 (쓰던 데이터는 그대로).\n", username)
+	case auth.PlanCreate:
+		if len(ids) > 0 {
+			fmt.Fprintf(os.Stderr, "아이디 %s 는 없습니다 (있는 아이디: %s).\n새 계정을 만들까요? [y/N] ",
+				username, strings.Join(ids, ", "))
+			ans, _ := stdin.ReadString('\n')
+			if a := strings.ToLower(strings.TrimSpace(ans)); a != "y" && a != "yes" {
+				return errors.New("그만뒀습니다. 아무것도 바꾸지 않았습니다")
+			}
+		}
+	}
 	first, err := readSecret("새 비밀번호 (8자 이상): ")
 	if err != nil {
 		return err
@@ -161,10 +189,15 @@ func setPassword() error {
 	if first != again {
 		return errors.New("두 비밀번호가 다릅니다")
 	}
-	if err := store.SetPassword(ctx, first); err != nil {
+	if err := store.SetPassword(ctx, username, first); err != nil {
 		return err
 	}
-	fmt.Println("비밀번호를 정했습니다. 기존 로그인은 모두 끝났습니다.")
+	switch plan {
+	case auth.PlanCreate:
+		fmt.Printf("계정 %s 를 만들었습니다.\n", username)
+	default:
+		fmt.Printf("계정 %s 의 비밀번호를 정했습니다. 이 계정의 기존 로그인은 모두 끝났습니다.\n", username)
+	}
 	return nil
 }
 

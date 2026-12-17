@@ -44,7 +44,7 @@ func newApp(t *testing.T) *app {
 	}
 	t.Cleanup(func() { conn.Close() })
 	a := &auth.Store{DB: conn}
-	if err := a.SetPassword(context.Background(), "correct horse"); err != nil {
+	if err := a.SetPassword(context.Background(), "owner", "correct horse"); err != nil {
 		t.Fatal(err)
 	}
 	st := &storepkg.Store{DB: conn}
@@ -60,7 +60,7 @@ func newApp(t *testing.T) *app {
 		Feedback: fb, Review: rv}).Handler())
 	t.Cleanup(ts.Close)
 	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, ai: fake}
-	if code := ap.do("POST", "/api/login", map[string]string{"password": "correct horse"}, nil); code != 200 {
+	if code := ap.do("POST", "/api/login", map[string]string{"username": "owner", "password": "correct horse"}, nil); code != 200 {
 		t.Fatalf("login %d", code)
 	}
 	return ap

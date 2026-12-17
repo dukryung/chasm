@@ -74,24 +74,24 @@ func TestLoginFlow(t *testing.T) {
 	if h.PasswordSet {
 		t.Fatal("password_set before set-password")
 	}
-	if r := post(t, c, ts.URL+"/api/login", `{"password":"whatever1"}`); r.StatusCode != http.StatusConflict {
+	if r := post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"whatever1"}`); r.StatusCode != http.StatusConflict {
 		t.Fatalf("login without user: %d", r.StatusCode)
 	}
 
-	if err := store.SetPassword(context.Background(), "short"); err != auth.ErrShortPass {
+	if err := store.SetPassword(context.Background(), "owner", "short"); err != auth.ErrShortPass {
 		t.Fatalf("short password: %v", err)
 	}
-	if err := store.SetPassword(context.Background(), "correct horse"); err != nil {
+	if err := store.SetPassword(context.Background(), "owner", "correct horse"); err != nil {
 		t.Fatal(err)
 	}
 
 	if r := get(t, c, ts.URL+"/api/me"); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("me before login: %d", r.StatusCode)
 	}
-	if r := post(t, c, ts.URL+"/api/login", `{"password":"wrong pass"}`); r.StatusCode != http.StatusUnauthorized {
+	if r := post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"wrong pass"}`); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("wrong password: %d", r.StatusCode)
 	}
-	r := post(t, c, ts.URL+"/api/login", `{"password":"correct horse"}`)
+	r := post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("login: %d", r.StatusCode)
 	}
@@ -116,14 +116,14 @@ func TestLoginFlow(t *testing.T) {
 	}
 
 	// Changing the password ends every session.
-	if err := store.SetPassword(context.Background(), "another horse"); err != nil {
+	if err := store.SetPassword(context.Background(), "owner", "another horse"); err != nil {
 		t.Fatal(err)
 	}
 	if r := get(t, c, ts.URL+"/api/me"); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("me after password change: %d", r.StatusCode)
 	}
 
-	post(t, c, ts.URL+"/api/login", `{"password":"another horse"}`)
+	post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"another horse"}`)
 	if r := post(t, c, ts.URL+"/api/logout", `{}`); r.StatusCode != http.StatusOK {
 		t.Fatalf("logout: %d", r.StatusCode)
 	}
@@ -135,10 +135,10 @@ func TestLoginFlow(t *testing.T) {
 func TestSessionExpires(t *testing.T) {
 	_, store := newTestServer(t, "")
 	ctx := context.Background()
-	if err := store.SetPassword(ctx, "correct horse"); err != nil {
+	if err := store.SetPassword(ctx, "owner", "correct horse"); err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := store.Login(ctx, "correct horse")
+	token, _, err := store.Login(ctx, "owner", "correct horse")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,12 +150,12 @@ func TestSessionExpires(t *testing.T) {
 
 func TestLoginRateLimit(t *testing.T) {
 	ts, store := newTestServer(t, "")
-	store.SetPassword(context.Background(), "correct horse")
+	store.SetPassword(context.Background(), "owner", "correct horse")
 	c := client()
 	for range 5 {
-		post(t, c, ts.URL+"/api/login", `{"password":"wrong pass"}`)
+		post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"wrong pass"}`)
 	}
-	if r := post(t, c, ts.URL+"/api/login", `{"password":"correct horse"}`); r.StatusCode != http.StatusTooManyRequests {
+	if r := post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`); r.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("6th attempt: %d", r.StatusCode)
 	}
 }
@@ -201,7 +201,7 @@ func TestSPAFallback(t *testing.T) {
 
 func TestLoginRateLimitParallel(t *testing.T) {
 	ts, store := newTestServer(t, "")
-	store.SetPassword(context.Background(), "correct horse")
+	store.SetPassword(context.Background(), "owner", "correct horse")
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	wrong := 0
@@ -209,7 +209,7 @@ func TestLoginRateLimitParallel(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/login", strings.NewReader(`{"password":"wrong pass"}`))
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/login", strings.NewReader(`{"username":"owner","password":"wrong pass"}`))
 			req.Header.Set("Content-Type", "application/json")
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -232,9 +232,9 @@ func TestLoginRateLimitParallel(t *testing.T) {
 
 func TestSuccessfulLoginDoesNotUseUpLimit(t *testing.T) {
 	ts, store := newTestServer(t, "")
-	store.SetPassword(context.Background(), "correct horse")
+	store.SetPassword(context.Background(), "owner", "correct horse")
 	for range 8 {
-		if r := post(t, client(), ts.URL+"/api/login", `{"password":"correct horse"}`); r.StatusCode != http.StatusOK {
+		if r := post(t, client(), ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`); r.StatusCode != http.StatusOK {
 			t.Fatalf("login: %d", r.StatusCode)
 		}
 	}
@@ -266,11 +266,11 @@ func TestHostGuard(t *testing.T) {
 
 func TestBadRequestDoesNotUseUpLimit(t *testing.T) {
 	ts, store := newTestServer(t, "")
-	store.SetPassword(context.Background(), "correct horse")
+	store.SetPassword(context.Background(), "owner", "correct horse")
 	for range 8 {
 		post(t, client(), ts.URL+"/api/login", `not json`)
 	}
-	if r := post(t, client(), ts.URL+"/api/login", `{"password":"correct horse"}`); r.StatusCode != http.StatusOK {
+	if r := post(t, client(), ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`); r.StatusCode != http.StatusOK {
 		t.Fatalf("login after malformed requests: %d", r.StatusCode)
 	}
 }
@@ -287,5 +287,98 @@ func TestExtraHosts(t *testing.T) {
 		if rec.Code != want {
 			t.Errorf("host %q: %d, want %d", host, rec.Code, want)
 		}
+	}
+}
+
+func TestLoginNeedsTheRightID(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	ctx := context.Background()
+	for _, bad := range []string{"", "ab", "한글아이디", "has space", strings.Repeat("a", 33)} {
+		if err := store.SetPassword(ctx, bad, "correct horse"); err != auth.ErrBadUsername {
+			t.Errorf("username %q: %v", bad, err)
+		}
+	}
+	if err := store.SetPassword(ctx, "Owner", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	msg := func(body string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r, err := client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.NewDecoder(r.Body).Decode(&e)
+		return r.StatusCode, e.Error
+	}
+	// A wrong ID and a wrong password look the same.
+	c1, m1 := msg(`{"username":"someone","password":"correct horse"}`)
+	c2, m2 := msg(`{"username":"owner","password":"wrong horse"}`)
+	if c1 != http.StatusUnauthorized || c2 != http.StatusUnauthorized || m1 != m2 || m1 == "" {
+		t.Errorf("wrong id %d %q, wrong password %d %q", c1, m1, c2, m2)
+	}
+	if c, _ := msg(`{"password":"correct horse"}`); c != http.StatusUnauthorized {
+		t.Errorf("no id: %d", c)
+	}
+	// IDs are case-insensitive.
+	if c, _ := msg(`{"username":" OWNER ","password":"correct horse"}`); c != http.StatusOK {
+		t.Errorf("id in capitals: %d", c)
+	}
+	// A second account gets its own password; the first one keeps its own.
+	if err := store.SetPassword(ctx, "second", "another horse"); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := msg(`{"username":"owner","password":"another horse"}`); c != http.StatusUnauthorized {
+		t.Errorf("other account's password: %d", c)
+	}
+	if c, _ := msg(`{"username":"second","password":"another horse"}`); c != http.StatusOK {
+		t.Errorf("second account: %d", c)
+	}
+}
+
+// A user from before IDs existed cannot log in until set-password gives them an ID; their data stays theirs.
+func TestOldUserGetsAnID(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	ctx := context.Background()
+	if _, err := store.DB.Exec(`INSERT INTO users(id, password_hash) VALUES (1, 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	if has, _ := store.HasUser(ctx); has {
+		t.Error("a user without an ID counts as set up")
+	}
+	if _, err := store.DB.Exec(`INSERT INTO sessions(user_id, token_hash, expires_at) VALUES (1, 'h', '2999-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _, _ := store.PlanFor(ctx, "owner"); plan != auth.PlanAdopt {
+		t.Errorf("plan %v", plan)
+	}
+	if err := store.SetPassword(ctx, "owner", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	store.DB.QueryRow(`SELECT id FROM users WHERE username = 'owner'`).Scan(&id)
+	var n int
+	store.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	if id != 1 || n != 1 {
+		t.Errorf("id %d, users %d", id, n)
+	}
+	var sessions int
+	store.DB.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessions)
+	if sessions != 0 {
+		t.Errorf("old sessions kept: %d", sessions)
+	}
+	if plan, ids, _ := store.PlanFor(ctx, "owner"); plan != auth.PlanChange || len(ids) != 1 {
+		t.Errorf("plan %v %v", plan, ids)
+	}
+	// A mistyped ID would make a new account: the command line asks first.
+	if plan, ids, _ := store.PlanFor(ctx, "ownr"); plan != auth.PlanCreate || len(ids) != 1 || ids[0] != "owner" {
+		t.Errorf("plan %v %v", plan, ids)
+	}
+	if r := post(t, client(), ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`); r.StatusCode != http.StatusOK {
+		t.Errorf("login: %d", r.StatusCode)
 	}
 }
