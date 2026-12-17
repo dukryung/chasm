@@ -32,10 +32,10 @@ func prompt(m *material) string {
 			if e.Status == "accepted" {
 				status = "맞다"
 			}
-			fmt.Fprintf(&b, "- [%s] 글 %q 에서 내 문장: %q / 지적: %q", status, clip(e.Title, 60), clip(e.Quote, 160),
-				clip(e.Explanation, 200))
+			fmt.Fprintf(&b, "- [%s] 글 %q 에서 내 문장: %q / 지적: %q", status, clean(e.Title, 60), clean(e.Quote, 160),
+				clean(e.Explanation, 200))
 			if e.Note != "" {
-				fmt.Fprintf(&b, " / 내 메모: %q", clip(e.Note, 200))
+				fmt.Fprintf(&b, " / 내 메모: %q", clean(e.Note, 200))
 			}
 			b.WriteString("\n")
 		}
@@ -45,14 +45,14 @@ func prompt(m *material) string {
 	if len(m.rebuttals) > 0 {
 		b.WriteString("<my_rebuttals>\n사용자가 \"아니다\"라고 답한 지적과 그 이유다.\n")
 		for _, r := range m.rebuttals {
-			fmt.Fprintf(&b, "- [%s] 지적된 문장: %q / 사용자 반론: %q\n", r.Pattern, clip(r.Quote, 120), clip(r.Note, 300))
+			fmt.Fprintf(&b, "- [%s] 지적된 문장: %q / 사용자 반론: %q\n", oneLine(r.Pattern), clean(r.Quote, 120), clean(r.Note, 300))
 		}
 		b.WriteString("</my_rebuttals>\n\n")
 	}
 	if len(m.closings) > 0 {
 		b.WriteString("<recent_closing_feedback>\n최근 글들의 마지막 피드백에서 짚은 무의식적 흐름·부족한 점·추천했던 연습이다.\n")
 		for _, c := range m.closings {
-			fmt.Fprintf(&b, "<entry title=%q>\n", clip(c.Title, 60))
+			fmt.Fprintf(&b, "<entry title=%q>\n", clean(c.Title, 60))
 			for _, u := range c.Unconscious {
 				fmt.Fprintf(&b, "흐름: %s\n", clip(oneLine(u), 200))
 			}
@@ -125,6 +125,9 @@ func oneLine(s string) string {
 		return r
 	}, s)), " ")
 }
+
+// clean is user text made safe for the prompt: one line, no angle brackets, at most n runes.
+func clean(s string, n int) string { return clip(oneLine(s), n) }
 
 func clip(s string, n int) string {
 	r := []rune(s)

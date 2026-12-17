@@ -10,7 +10,8 @@ import (
 )
 
 type planState struct {
-	Findings int `json:"findings"`
+	Findings int  `json:"findings"`
+	Running  bool `json:"running"`
 	Plan     *struct {
 		Status   string `json:"status"`
 		Error    string `json:"error"`
@@ -55,7 +56,7 @@ func TestPracticePlan(t *testing.T) {
 	if code := a.do("POST", "/api/plan", map[string]any{}, nil); code != 409 {
 		t.Errorf("plan with no findings: %d", code)
 	}
-	_, f := a.entryWithA(nil)
+	e, f := a.entryWithA(nil)
 	a.do("PATCH", fmt.Sprintf("/api/findings/%d", f), map[string]any{"status": "accepted"}, nil)
 
 	a.ai.Fn = answerPlan
@@ -77,14 +78,33 @@ func TestPracticePlan(t *testing.T) {
 		t.Errorf("checked plan: %+v", r)
 	}
 
-	// A failed retry keeps showing the last good plan, with the failure noted.
-	a.ai.Fn = func(ai.Request) (any, error) { return nil, errors.New("한도 초과") }
+	// While a new plan is made, the last one stays on screen.
+	release := make(chan struct{})
+	a.ai.Fn = func(ai.Request) (any, error) { <-release; return nil, errors.New("한도 초과") }
 	a.do("POST", "/api/plan", map[string]any{}, nil)
+	a.do("GET", "/api/plan", nil, &st)
+	if !st.Running || st.Plan == nil || st.Plan.Status != "done" || len(st.Plan.Result.Patterns) != 1 {
+		t.Errorf("while running: %+v", st)
+	}
+	if code := a.do("POST", "/api/plan", map[string]any{}, nil); code != 409 {
+		t.Errorf("second run at once: %d", code)
+	}
+	// A failed retry keeps showing the last good plan, with the failure noted.
+	close(release)
 	a.plan.Wait()
 	a.do("GET", "/api/plan", nil, &st)
 	if st.Plan == nil || st.Plan.Status != "done" || !strings.Contains(st.Plan.Error, "한도 초과") ||
 		len(st.Plan.Result.Patterns) != 1 {
 		t.Errorf("after a failed retry: %+v", st.Plan)
+	}
+
+	// Deleting the entry takes its sentence out of the plan.
+	if code := a.do("DELETE", fmt.Sprintf("/api/entries/%d", e), nil, nil); code != 200 {
+		t.Fatalf("delete: %d", code)
+	}
+	a.do("GET", "/api/plan", nil, &st)
+	if st.Plan == nil || len(st.Plan.Result.Patterns) != 1 || st.Plan.Result.Patterns[0].MyQuote != "" {
+		t.Errorf("deleted entry's sentence kept: %+v", st.Plan)
 	}
 }
 

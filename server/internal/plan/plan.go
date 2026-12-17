@@ -117,6 +117,8 @@ type Plan struct {
 type State struct {
 	Plan     *Plan `json:"plan"`
 	Findings int   `json:"findings"`
+	// Running: a new plan is being made; Plan is then the last finished one (or the running one).
+	Running bool `json:"running"`
 }
 
 // ---- material ----
@@ -270,7 +272,8 @@ func (s *Service) Request(ctx context.Context, uid int64) (int64, error) {
 		keys[i] = p.Key
 	}
 	req := ai.Request{System: systemPrompt, Prompt: prompt(m), Schema: schema(keys)}
-	reqJSON, _ := json.Marshal(map[string]any{"system": req.System, "prompt": req.Prompt})
+	// Only what was asked, not the prompt: the prompt quotes entries, which the user may delete later.
+	reqJSON, _ := json.Marshal(map[string]any{"patterns": keys, "findings": m.findings})
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO practice_plans(user_id, status, request_json, findings, created_at)
 		VALUES (?, 'running', ?, ?, ?)`, uid, string(reqJSON), m.findings, now())
 	if err != nil {
@@ -412,18 +415,62 @@ func (s *Service) Get(ctx context.Context, uid int64) (*State, error) {
 	if result.String != "" {
 		p.Result = json.RawMessage(result.String)
 	}
-	// A failed retry does not hide the last good plan: show that one, with the failure noted.
-	if p.Status == "failed" {
-		if good, err := s.lastDone(ctx, uid); err != nil {
+	// A retry, running or failed, does not hide the last good plan: show that one, with the
+	// failure noted.
+	if p.Status != "done" {
+		st.Running = p.Status == "running"
+		good, err := s.lastDone(ctx, uid)
+		if err != nil {
 			return nil, err
-		} else if good != nil {
+		}
+		if good != nil {
 			good.Error = p.Error
-			st.Plan = good
-			return st, nil
+			p = *good
+		}
+	}
+	if p.Status == "done" {
+		if p.Result, err = s.dropGoneQuotes(ctx, uid, p.Result); err != nil {
+			return nil, err
 		}
 	}
 	st.Plan = &p
 	return st, nil
+}
+
+// dropGoneQuotes blanks quotes of entries deleted since the plan was made: a plan keeps no
+// sentence the user has removed.
+func (s *Service) dropGoneQuotes(ctx context.Context, uid int64, raw json.RawMessage) (json.RawMessage, error) {
+	var r Result
+	if json.Unmarshal(raw, &r) != nil {
+		return raw, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT f.quote_user FROM live_findings f JOIN entries e ON e.id = f.entry_id
+		WHERE e.user_id = ?`, uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var have []example
+	for rows.Next() {
+		var q string
+		if err := rows.Scan(&q); err != nil {
+			return nil, err
+		}
+		have = append(have, example{Quote: q})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	changed := false
+	for i, p := range r.Patterns {
+		if p.MyQuote != "" && !shownQuote(have, p.MyQuote) {
+			r.Patterns[i].MyQuote, changed = "", true
+		}
+	}
+	if !changed {
+		return raw, nil
+	}
+	return json.Marshal(r)
 }
 
 func (s *Service) lastDone(ctx context.Context, uid int64) (*Plan, error) {

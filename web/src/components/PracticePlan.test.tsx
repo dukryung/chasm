@@ -83,3 +83,13 @@ test("a running plan shows progress and no button", async () => {
   expect(await screen.findByRole("status")).toHaveTextContent("만드는 중");
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
 });
+
+test("while a new plan is made, the last one stays with a progress note", async () => {
+  mockFetch({ "GET /api/plan": { status: 200, body: { plan: done, findings: 3, running: true } } });
+  render(<PracticePlan />);
+  expect(await screen.findByRole("status")).toHaveTextContent("만드는 중");
+  expect(
+    screen.getByText("결론을 먼저 정하고 읽는 습관이 여러 글에 걸쳐 보여요."),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "다시 받기" })).not.toBeInTheDocument();
+});

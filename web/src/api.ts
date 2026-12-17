@@ -163,7 +163,8 @@ export type PracticePlan = {
   result?: PracticePlanResult;
 };
 
-export type PlanState = { plan: PracticePlan | null; findings: number };
+// running: a new plan is being made; plan is then the last finished one, if any.
+export type PlanState = { plan: PracticePlan | null; findings: number; running?: boolean };
 
 export type PatternStat = {
   key: string;

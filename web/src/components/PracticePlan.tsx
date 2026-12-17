@@ -18,7 +18,8 @@ const WHEN: Record<DrillWhen, string> = {
 export function PracticePlan() {
   const [state, setState] = useState<PlanState | null>(null);
   const [asking, setAsking] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""); // asking failed
+  const [loadError, setLoadError] = useState(""); // reading failed (cleared by the next good read)
 
   const load = useCallback(
     () =>
@@ -26,10 +27,11 @@ export function PracticePlan() {
         .plan()
         .then((s) => {
           setState(s);
+          setLoadError("");
           return s;
         })
         .catch(() => {
-          setError("연습 계획을 불러오지 못했습니다");
+          setLoadError("연습 계획을 불러오지 못했습니다");
           return null;
         }),
     [],
@@ -38,7 +40,7 @@ export function PracticePlan() {
     load();
   }, [load]);
 
-  const running = state?.plan?.status === "running";
+  const running = !!state?.running || state?.plan?.status === "running";
   useEffect(() => {
     if (!running) return;
     const t = setInterval(load, POLL_MS);
@@ -115,11 +117,17 @@ export function PracticePlan() {
           연습 계획을 만드는 중이에요. 1~2분쯤 걸립니다.
         </p>
       )}
-      {(error || plan?.error) && (
-        <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: "var(--red)" }}>
-          {error || `마지막 요청이 실패했어요: ${plan?.error}`}
-        </p>
-      )}
+      {[error, loadError, !running && plan?.error ? `마지막 요청이 실패했어요: ${plan.error}` : ""]
+        .filter(Boolean)
+        .map((msg) => (
+          <p
+            key={msg}
+            role="alert"
+            style={{ margin: "12px 0 0", fontSize: 13, color: "var(--red)" }}
+          >
+            {msg}
+          </p>
+        ))}
       {result && <PlanBody r={result} />}
     </section>
   );
