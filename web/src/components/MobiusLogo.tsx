@@ -1,24 +1,58 @@
 import { useEffect, useRef } from "react";
 
 /**
- * chasm's logo: a Möbius strip — one surface, one edge, no inside or outside — rendered in 3D on
- * a canvas. It turns slowly so the twist travels around it, a light runs along the surface, and a
- * bloom glows around it. With reduced motion it is a still frame.
+ * chasm's logo: a Möbius strip laid out as an infinity sign — a band that runs along a figure
+ * eight with one half twist, so it has a single surface and a single edge. Rendered in 3D on a
+ * canvas: it sways, a light runs along the band and a bloom glows around it. With reduced motion
+ * it is a still frame.
  */
 
 type Vec = [number, number, number];
 
-const R = 1; // radius of the centre circle
-const W = 0.3; // half-width of the band
+const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (a: Vec, b: Vec): Vec => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+const norm = (a: Vec): Vec => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
-/** Point of the strip: u goes around (0..2π), v across the band (-W..W). */
+// Where the half twist sits: edge-on to the viewer near the right end of the eight.
+const TWIST = 0;
+
+const A = 1; // half-length of the figure eight
+const B = 0.62; // height of each lobe
+const LIFT = 0.2; // the two strands pass over and under each other at the crossing
+const W = 0.2; // half-width of the band
+
+/** Centre line: a figure eight (lemniscate of Gerono) crossing itself at u = π/2 and 3π/2. */
+function centre(u: number): Vec {
+  return [A * Math.cos(u), B * Math.sin(2 * u), LIFT * Math.sin(u)];
+}
+
+/**
+ * Point of the strip: u goes along the band (0..2π), v across it (-W..W). The band turns half a
+ * turn over one lap, so (u, v) and (u + 2π, -v) are the same point: a Möbius strip.
+ */
 export function mobius(u: number, v: number): Vec {
-  const h = u / 2;
-  return [
-    (R + v * Math.cos(h)) * Math.cos(u),
-    (R + v * Math.cos(h)) * Math.sin(u),
-    v * Math.sin(h),
+  const e = 1e-4;
+  const a = centre(u - e);
+  const b = centre(u + e);
+  const t = norm(sub(b, a)); // tangent
+  const n = norm([-t[1], t[0], 0]); // in the plane of the eight, across the curve
+  const bn = cross(t, n); // out of the plane
+  const phi = u / 2 + TWIST;
+  const c = centre(u);
+  const d: Vec = [
+    Math.cos(phi) * n[0] + Math.sin(phi) * bn[0],
+    Math.cos(phi) * n[1] + Math.sin(phi) * bn[1],
+    Math.cos(phi) * n[2] + Math.sin(phi) * bn[2],
   ];
+  return [c[0] + v * d[0], c[1] + v * d[1], c[2] + v * d[2]];
 }
 
 // Colours along the band (theme-free on purpose: the logo is artwork, not UI chrome).
@@ -38,18 +72,6 @@ function colourAt(f: number): Vec {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-const sub = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: Vec, b: Vec): Vec => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const norm = (a: Vec): Vec => {
-  const l = Math.hypot(a[0], a[1], a[2]) || 1;
-  return [a[0] / l, a[1] / l, a[2] / l];
-};
-const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-
 const LIGHT = norm([-0.35, -0.55, 0.9]);
 const HALF = norm([LIGHT[0], LIGHT[1], LIGHT[2] + 1]);
 const CAMERA = 5;
@@ -67,10 +89,10 @@ type Frame = {
 export function frameAt(t: number, hero: boolean): Frame {
   const reveal = hero ? Math.min(1, t / 1.8) : 1;
   return {
-    // It rocks rather than spins, so the half twist always faces the viewer.
-    spin: 0.62 + 0.5 * Math.sin(t * (hero ? 0.35 : 0.5)),
-    tilt: 1.12 + 0.08 * Math.sin(t * 0.45),
-    yaw: 0.22 * Math.sin(t * 0.27),
+    // It faces the viewer and sways, so the eight and its twist stay readable.
+    spin: 0.06 * Math.sin(t * 0.3),
+    tilt: 0.42 + 0.1 * Math.sin(t * 0.45),
+    yaw: 0.38 * Math.sin(t * (hero ? 0.32 : 0.45)),
     reveal: 1 - (1 - reveal) ** 3, // ease out
     light: t * 1.5,
     hue: t * 0.04, // colours flow slowly around the band
@@ -81,7 +103,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: Fra
   const nu = hero ? 220 : 96;
   const nv = hero ? 8 : 3;
   // Fit the strip in any pose (perspective adds up to ~25%).
-  const k = Math.min(0.42 * w, (0.42 * h) / 0.56) / (R + W) / 1.1;
+  const k = Math.min((0.44 * w) / (A + W), (0.44 * h) / (B + W)) / 1.12;
   const cx = w / 2;
   const cy = h / 2;
   const [cs, ss] = [Math.cos(f.spin), Math.sin(f.spin)];
@@ -133,7 +155,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, f: Fra
       const lambert = 0.28 + 0.72 * Math.abs(dot(n, LIGHT));
       const spec = Math.abs(dot(n, HALF)) ** 40 * 0.3;
       const z = (a.v[2] + b.v[2] + c.v[2] + e.v[2]) / 4;
-      const fog = 0.66 + 0.34 * ((z + R + W) / (2 * (R + W)));
+      const fog = 0.66 + 0.34 * ((z + A + W) / (2 * (A + W)));
       const across = 1 - Math.abs((j + 0.5) / nv - 0.5) * 2; // 1 at the centre line
       const lit = glow * (0.35 + 0.65 * across);
       const rgb: Vec = [0, 1, 2].map((ch) =>
