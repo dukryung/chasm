@@ -29,6 +29,19 @@ func inField(texts map[string]string, field, quote string) bool {
 	return false
 }
 
+// fieldOf is the field quote is in: the named one if it is there, else the first in writing order.
+func fieldOf(texts map[string]string, field, quote string) string {
+	if quoted(texts[field], quote) {
+		return field
+	}
+	for _, f := range []string{"purpose", "intent", "reflection"} {
+		if quoted(texts[f], quote) {
+			return f
+		}
+	}
+	return ""
+}
+
 // checkFindings keeps findings whose my_quote is in the user's text and marks source quotes.
 // A source quote the source does not contain is dropped from the finding (the finding stays).
 func checkFindings(fs []Finding, texts map[string]string, src sourceText) ([]Finding, int) {
@@ -139,7 +152,9 @@ func checkB(b *ResultB, texts map[string]string, src sourceText, past []pastEntr
 	b.PastConflicts = conflicts
 	steps := []FlowStep{}
 	for _, st := range b.Unconscious {
-		if !inField(texts, st.Field, st.MyQuote) {
+		// The label (① ② ③) follows the text the quote is really in, not the AI's guess.
+		st.Field = fieldOf(texts, st.Field, st.MyQuote)
+		if st.Field == "" {
 			dropped++
 			continue
 		}

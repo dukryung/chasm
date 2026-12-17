@@ -97,7 +97,7 @@ func answerB(req ai.Request) (any, error) {
 		"findings": []any{},
 		"unconscious": []any{
 			map[string]any{"field": "purpose", "my_quote": "늦었다는 근거를 더 모으려고", "thought": "결론을 정하고 읽기 시작함"},
-			map[string]any{"field": "reflection", "my_quote": "그래도 이번 국면에서는", "thought": "처음 결론으로 돌아감"},
+			map[string]any{"field": "intent", "my_quote": "그래도 이번 국면에서는", "thought": "처음 결론으로 돌아감"},
 			map[string]any{"field": "intent", "my_quote": "사용자가 쓰지 않은 문장", "thought": "지어낸 단계"},
 		},
 		"weaknesses": []any{map[string]any{"point": "기준을 밝히지 않음", "my_quote": "늦었다고 본다"},
