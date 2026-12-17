@@ -25,7 +25,12 @@ fi
 ADDR="${CHASM_ADDR:-127.0.0.1:8081}"
 HOSTS="${CHASM_HOSTS:-}"
 if [[ -z "$HOSTS" ]] && command -v tailscale >/dev/null; then
-  HOSTS="$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)"
+  # Only a running Tailscale counts: a stopped one still reports its last name.
+  HOSTS="$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["Self"]["DNSName"].rstrip(".") if d.get("BackendState") == "Running" else "")' 2>/dev/null || true)"
+fi
+if [[ -z "$HOSTS" ]]; then
+  echo "주의: Tailscale 이름을 얻지 못했습니다 (꺼져 있거나 로그아웃). 이 Mac 에서만 접속됩니다." >&2
+  echo "      Tailscale 을 켠 뒤 이 스크립트를 다시 실행하세요." >&2
 fi
 CLAUDE="$(command -v claude || true)"
 [[ -n "$CLAUDE" ]] || { echo "claude CLI 를 찾지 못했습니다 (AI 피드백에 필요)." >&2; exit 1; }
@@ -66,4 +71,6 @@ PLIST
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "chasm 을 백그라운드로 켰습니다: http://$ADDR  (로그: $LOG)"
-[[ -n "$HOSTS" ]] && echo "허용한 주소: $HOSTS"
+if [[ -n "$HOSTS" ]]; then
+  echo "허용한 주소: $HOSTS (tailscale serve --bg ${ADDR##*:} 로 HTTPS 연결)"
+fi

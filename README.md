@@ -41,7 +41,7 @@ server/deploy/install-launchd.sh             # 로그인 때 자동 시작, 멈�
 tailscale serve --bg 8081                    # https://<맥 이름>.<tailnet>.ts.net → 127.0.0.1:8081
 server/deploy/install-launchd.sh uninstall   # 끄기
 ```
-- 설치 스크립트는 서버와 웹을 빌드하고, `CHASM_HOSTS` 에 이 Mac 의 Tailscale 이름을 넣는다. 코드를 받은 뒤 다시 돌리면 갱신된다.
+- Tailscale 을 먼저 켜고 설치한다. 설치 스크립트는 서버와 웹을 빌드하고, `CHASM_HOSTS` 에 이 Mac 의 Tailscale 이름을 넣는다. 코드를 받은 뒤 다시 돌리면 갱신된다.
 - 로그: `~/Library/Logs/chasm.log`. 덮개를 닫으면 Mac 이 잠들어 접속이 끊긴다 (전원 연결 + 외부 모니터일 때는 유지).
 - 휴대폰·다른 컴퓨터에는 Tailscale 앱을 깔고 같은 계정으로 로그인한다.
 
