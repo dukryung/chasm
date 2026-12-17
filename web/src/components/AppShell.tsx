@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { NavLink, Link } from "react-router-dom";
-import { InfinityLogo } from "./InfinityLogo";
+import { MobiusLogo } from "./MobiusLogo";
 
 const navStyle = ({ isActive }: { isActive: boolean }) => ({
   color: isActive ? "var(--fg)" : "var(--muted)",
@@ -33,7 +33,7 @@ export function AppShell({ children, onLogout }: { children: ReactNode; onLogout
               letterSpacing: "-0.02em",
             }}
           >
-            <InfinityLogo />
+            <MobiusLogo size={40} />
             chasm
           </Link>
           <nav style={{ display: "flex", gap: 24, fontSize: 14 }}>
