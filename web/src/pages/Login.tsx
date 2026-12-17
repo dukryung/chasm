@@ -69,7 +69,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
             }}
           />
           <div role="img" aria-label="chasm 로고" style={{ position: "relative" }}>
-            <MobiusLogo size={380} variant="hero" />
+            <MobiusLogo size={460} variant="hero" />
           </div>
         </div>
         <h1
