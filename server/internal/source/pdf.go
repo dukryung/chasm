@@ -87,8 +87,8 @@ func parsePDF(data []byte, filename string) (a *Article, err error) {
 	text := popplerText(data)
 	if text == "" {
 		if tr, err := r.GetPlainText(); err == nil {
-			if b, err := io.ReadAll(io.LimitReader(tr, 8<<20)); err == nil && utf8.Valid(b) {
-				text = normalize(rejoinGlyphs(string(b)))
+			if b, err := io.ReadAll(io.LimitReader(tr, 8<<20)); err == nil {
+				text = normalize(rejoinGlyphs(validTail(b)))
 			}
 		}
 	}
@@ -123,17 +123,22 @@ func popplerText(data []byte) string {
 		return ""
 	}
 	f.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), PDFTimeout)
+	// Half the overall limit, so the built-in parser still has time when pdftotext stalls.
+	ctx, cancel := context.WithTimeout(context.Background(), PDFTimeout/2)
 	defer cancel()
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, "-enc", "UTF-8", "-q", f.Name(), "-")
 	cmd.Stdout = &limited{w: &out, n: 8 << 20}
-	if err := cmd.Run(); err != nil || !utf8.Valid(out.Bytes()) {
+	if err := cmd.Run(); err != nil {
 		return ""
 	}
 	// Pages are separated by form feeds: make them paragraph breaks.
-	return normalize(strings.ReplaceAll(out.String(), "\f", "\n\n"))
+	return normalize(strings.ReplaceAll(validTail(out.Bytes()), "\f", "\n\n"))
 }
+
+// validTail is the text with invalid UTF-8 dropped: the size cap can cut the last character in
+// half, which must not throw the whole text away.
+func validTail(b []byte) string { return strings.ToValidUTF8(string(b), "") }
 
 // limited writes at most n bytes and drops the rest (a huge text is cut, not an error).
 type limited struct {

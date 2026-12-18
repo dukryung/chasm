@@ -190,3 +190,10 @@ func TestPDFBothExtractors(t *testing.T) {
 		}
 	}
 }
+
+func TestValidTailKeepsCutText(t *testing.T) {
+	b := []byte("가나다")
+	if got := validTail(b[:len(b)-1]); got != "가나" { // cut inside the last character
+		t.Errorf("got %q", got)
+	}
+}
