@@ -2,11 +2,14 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +26,11 @@ var ErrNotPDF = errors.New("PDF 파일이 아닙니다")
 
 // PDFTimeout bounds parsing: some malformed PDFs make the parser loop or grow without end.
 var PDFTimeout = 20 * time.Second
+
+// PDFToText is poppler's pdftotext, used for the text when it is installed: it reads CID fonts
+// (Korean, Japanese, ...) and word spacing far better than the Go parser, which on such files
+// returns one glyph per line and spaces as U+FFFD. "" turns it off.
+var PDFToText = "pdftotext"
 
 // parsing allows two PDF parses at once, so parses left running after a timeout cannot pile up.
 var parsing = make(chan struct{}, 2)
@@ -76,10 +84,12 @@ func parsePDF(data []byte, filename string) (a *Article, err error) {
 	if pages > MaxPDFPages {
 		return nil, fmt.Errorf("PDF 가 %d쪽입니다 (%d쪽까지)", pages, MaxPDFPages)
 	}
-	text := ""
-	if tr, err := r.GetPlainText(); err == nil {
-		if b, err := io.ReadAll(io.LimitReader(tr, 8<<20)); err == nil && utf8.Valid(b) {
-			text = normalize(string(b))
+	text := popplerText(data)
+	if text == "" {
+		if tr, err := r.GetPlainText(); err == nil {
+			if b, err := io.ReadAll(io.LimitReader(tr, 8<<20)); err == nil {
+				text = normalize(rejoinGlyphs(validTail(b)))
+			}
 		}
 	}
 	title := strings.TrimSuffix(strings.TrimSpace(filename), ".pdf")
@@ -92,4 +102,79 @@ func parsePDF(data []byte, filename string) (a *Article, err error) {
 	sum := sha256.Sum256(data)
 	return &Article{Title: clip(title, 200), Text: text, Pages: pages, Runes: utf8.RuneCountInString(text),
 		Hash: hex.EncodeToString(sum[:])}, nil
+}
+
+// popplerText runs pdftotext on the file; "" when it is not installed or fails.
+func popplerText(data []byte) string {
+	if PDFToText == "" {
+		return ""
+	}
+	bin, err := exec.LookPath(PDFToText)
+	if err != nil {
+		return ""
+	}
+	f, err := os.CreateTemp("", "chasm-*.pdf")
+	if err != nil {
+		return ""
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return ""
+	}
+	f.Close()
+	// Half the overall limit, so the built-in parser still has time when pdftotext stalls.
+	ctx, cancel := context.WithTimeout(context.Background(), PDFTimeout/2)
+	defer cancel()
+	var out bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "-enc", "UTF-8", "-q", f.Name(), "-")
+	cmd.Stdout = &limited{w: &out, n: 8 << 20}
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	// Pages are separated by form feeds: make them paragraph breaks.
+	return normalize(strings.ReplaceAll(validTail(out.Bytes()), "\f", "\n\n"))
+}
+
+// validTail is the text with invalid UTF-8 dropped: the size cap can cut the last character in
+// half, which must not throw the whole text away.
+func validTail(b []byte) string { return strings.ToValidUTF8(string(b), "") }
+
+// limited writes at most n bytes and drops the rest (a huge text is cut, not an error).
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if l.n > 0 {
+		k := min(len(p), l.n)
+		l.w.Write(p[:k])
+		l.n -= k
+	}
+	return len(p), nil
+}
+
+// rejoinGlyphs repairs the Go parser's output for fonts it cannot space: when most lines hold a
+// single character, the lines are glyphs of running text, so they are joined back, and U+FFFD
+// (an unmapped glyph, almost always the space) becomes a space.
+func rejoinGlyphs(s string) string {
+	lines := strings.Split(s, "\n")
+	single := 0
+	for _, l := range lines {
+		if utf8.RuneCountInString(strings.TrimSpace(l)) <= 1 {
+			single++
+		}
+	}
+	if len(lines) < 20 || single*10 < len(lines)*7 {
+		return strings.ReplaceAll(s, "\uFFFD", " ")
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		if l == "" {
+			continue
+		}
+		b.WriteString(l)
+	}
+	return strings.ReplaceAll(b.String(), "\uFFFD", " ")
 }
