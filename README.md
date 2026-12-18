@@ -30,7 +30,10 @@ cd server && go run ./cmd/chasm serve        # ../web/dist 를 함께 서빙
 | `CHASM_CLAUDE` | `claude` | 피드백에 쓰는 Claude Code CLI. 서버를 띄우는 사용자가 로그인돼 있어야 함 |
 | `CHASM_AI_MODEL` | `opus` | 피드백 모델 (`claude --model` 값) |
 | `CHASM_AI_EFFORT` | `high` | 피드백 effort (low·medium·high·xhigh·max) |
+| `CHASM_PDFTOTEXT` | `pdftotext` | PDF 글자를 뽑을 poppler 의 pdftotext (`brew install poppler`). 없거나 `off` 면 내장 파서로 뽑는다 (한글 PDF 는 줄·문단이 사라질 수 있음) |
 | `CHASM_HOSTS` | (없음) | 로컬 주소 외에 더 응답할 호스트 이름, 쉼표로 구분. 로컬(127.0.0.1·localhost·::1)은 늘 허용 (DNS rebinding 방어). 이 이름들로는 HTTPS 로 들어온다고 보고 로그인 쿠키에 Secure 를 붙인다 |
+
+PDF 글자 뽑는 방식이 바뀐 뒤에는 이미 올린 PDF 도 다시 뽑을 수 있다: `cd server && go run ./cmd/chasm reextract`
 
 ## 밖에서 쓰기 (Tailscale, 내 기기만)
 서버는 이 Mac 에서 돈다 (AI 피드백이 이 Mac 에 로그인된 `claude` CLI 를 쓰기 때문). 인터넷에 공개하지 않고,

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -156,6 +157,36 @@ func TestPublicIP(t *testing.T) {
 	} {
 		if got := publicIP(net.ParseIP(addr)); got != want {
 			t.Errorf("%s: public=%v, want %v", addr, got, want)
+		}
+	}
+}
+
+func TestRejoinGlyphs(t *testing.T) {
+	// The Go parser on a CID font: one glyph per line, the space as U+FFFD.
+	in := strings.Join(strings.Split("본�문서는�기밀�사항입니다.�Situational�Awareness", ""), "\n")
+	if got := rejoinGlyphs(in); got != "본 문서는 기밀 사항입니다. Situational Awareness" {
+		t.Errorf("got %q", got)
+	}
+	// Ordinary lines stay lines.
+	lines := strings.Repeat("한 줄의 문장입니다\n", 30)
+	if got := rejoinGlyphs(lines); got != lines {
+		t.Errorf("ordinary text changed")
+	}
+}
+
+func TestPDFBothExtractors(t *testing.T) {
+	for _, tool := range []string{"pdftotext", ""} {
+		if tool != "" {
+			if _, err := exec.LookPath(tool); err != nil {
+				continue // poppler not installed here
+			}
+		}
+		old := PDFToText
+		PDFToText = tool
+		a, err := PDF(MinimalPDF("Hello chasm reader"), "x.pdf")
+		PDFToText = old
+		if err != nil || !strings.Contains(a.Text, "Hello chasm reader") || strings.ContainsRune(a.Text, '�') {
+			t.Errorf("extractor %q: %v %q", tool, err, a)
 		}
 	}
 }

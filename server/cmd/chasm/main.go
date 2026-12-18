@@ -2,11 +2,13 @@
 //
 //	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
 //	chasm set-password   set the login ID and password (password asked twice, no echo)
+//	chasm reextract      extract the text of every stored PDF again (after the extractor improved)
 //
 // Settings come from the environment: CHASM_ADDR, CHASM_DATA (default data: database and
 // uploaded PDFs), CHASM_DB (default $CHASM_DATA/chasm.db),
 // CHASM_WEB_DIR (default ../web/dist when it exists), CHASM_HOSTS (comma-separated host names to
-// answer to besides 127.0.0.1, localhost and ::1).
+// answer to besides 127.0.0.1, localhost and ::1), CHASM_PDFTOTEXT (default pdftotext; "off" uses
+// only the built-in parser).
 package main
 
 import (
@@ -49,8 +51,10 @@ func main() {
 		err = serve()
 	case "set-password":
 		err = setPassword()
+	case "reextract":
+		err = reextract()
 	default:
-		err = fmt.Errorf("알 수 없는 명령 %q (serve | set-password)", cmd)
+		err = fmt.Errorf("알 수 없는 명령 %q (serve | set-password | reextract)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "chasm:", err)
@@ -66,6 +70,72 @@ func env(key, def string) string {
 }
 
 func dataDir() string { return env("CHASM_DATA", "data") }
+
+func init() {
+	if v := os.Getenv("CHASM_PDFTOTEXT"); v == "off" {
+		source.PDFToText = ""
+	} else if v != "" {
+		source.PDFToText = v
+	}
+}
+
+// reextract extracts the text of every stored PDF again and keeps it when it changed. The file
+// and its hash stay the same; only the text shown beside the entry is replaced. Each row belongs
+// to its own user (sources.user_id); this maintenance pass goes over all of them.
+func reextract() error {
+	ctx := context.Background()
+	store, closeDB, err := openDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	rows, err := store.DB.QueryContext(ctx, `SELECT id, user_id, title, file_path, COALESCE(text, '')
+		FROM sources WHERE kind = 'pdf' AND file_path IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	type src struct {
+		id, uid           int64
+		title, path, text string
+	}
+	var all []src
+	for rows.Next() {
+		var s src
+		if err := rows.Scan(&s.id, &s.uid, &s.title, &s.path, &s.text); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, s)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	changed := 0
+	for _, s := range all {
+		data, err := os.ReadFile(filepath.Join(dataDir(), s.path))
+		if err != nil {
+			fmt.Printf("건너뜀 %q: 파일을 읽지 못함 (%v)\n", s.title, err)
+			continue
+		}
+		a, err := source.PDF(data, filepath.Base(s.path))
+		if err != nil {
+			fmt.Printf("건너뜀 %q: %v\n", s.title, err)
+			continue
+		}
+		if a.Text == s.text || a.Text == "" {
+			continue
+		}
+		if _, err := store.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE id = ? AND user_id = ?`,
+			a.Text, s.id, s.uid); err != nil {
+			return err
+		}
+		changed++
+		fmt.Printf("다시 뽑음 %q: %d자 → %d자\n", s.title, len([]rune(s.text)), a.Runes)
+	}
+	fmt.Printf("PDF %d개 중 %d개의 글자를 새로 뽑았습니다.\n", len(all), changed)
+	return nil
+}
 
 func openDB(ctx context.Context) (*auth.Store, func(), error) {
 	path := env("CHASM_DB", filepath.Join(dataDir(), "chasm.db"))
