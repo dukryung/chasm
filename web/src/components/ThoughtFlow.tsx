@@ -40,7 +40,7 @@ export function ThoughtFlow({ fb }: { fb: Feedback<ResultB> }) {
   for (const d of r.drift) {
     const i = attach(d.my_quote, {
       tone: "red",
-      label: `${d.earlier_field === "purpose" ? "①" : "②"} 와 어긋남`,
+      label: `${d.earlier_field === "purpose" ? "①" : "화자의 의도"} 와 어긋남`,
       text: d.point,
     });
     if (i >= 0) driftFrom[d.earlier_field]?.push(i + 1);
@@ -75,11 +75,15 @@ export function ThoughtFlow({ fb }: { fb: Feedback<ResultB> }) {
         style={{ marginTop: 12, display: "flex", flexDirection: "column", alignItems: "stretch" }}
       >
         <Row center={start("purpose", "① 나의 목적 (읽기 전)")} />
-        <Down />
-        <Row center={start("intent", "② 내가 읽은 의도")} />
+        {(fb.texts.intent ?? "").trim() !== "" && (
+          <>
+            <Down />
+            <Row center={start("intent", "내가 읽은 의도 (예전)")} />
+          </>
+        )}
         {r.claims.map((c, i) => (
           <div key={i} style={{ display: "contents" }}>
-            <Down label={i === 0 ? "③ 나의 생각" : undefined} />
+            <Down label={i === 0 ? "② 나의 생각" : undefined} />
             <Row
               left={
                 c.evidence.length > 0 && (
@@ -287,7 +291,7 @@ function Legend() {
     >
       {item("1px solid var(--green)", "근거")}
       {item("1px dashed var(--orange)", "숨은 전제")}
-      {item("1px solid var(--red)", "①② 와 어긋남")}
+      {item("1px solid var(--red)", "① 과 어긋남")}
     </div>
   );
 }

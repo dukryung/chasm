@@ -104,25 +104,23 @@ export function pill(on: boolean): CSSProperties {
   };
 }
 
-const STEPS = ["①", "②", "A", "③", "B"] as const;
+const STEPS = ["①", "②", "F"] as const;
 
-/** Which of ① ② A ③ B are done: ① my purpose, ② the author's intent, ③ my thoughts; A and B are feedbacks. */
+/** Which of ① ② F are done: ① my purpose (before reading), ② my thoughts, F the feedback. */
 export function stepFlags(e: Pick<EntrySummary, "filled" | "status">): boolean[] {
   const has = (f: string) => e.filled.includes(f as never);
-  return [
-    has("purpose"),
-    has("intent"),
-    e.status !== "draft",
-    has("reflection"),
-    e.status === "b_done",
-  ];
+  return [has("purpose"), has("reflection"), e.status === "b_done"];
 }
 
 export function StepBoxes({ flags }: { flags: boolean[] }) {
   const next = flags.indexOf(false);
   const done = flags.filter(Boolean).length;
   return (
-    <span style={{ display: "flex", gap: 4 }} role="img" aria-label={`5단계 중 ${done}단계 완료`}>
+    <span
+      style={{ display: "flex", gap: 4 }}
+      role="img"
+      aria-label={`${STEPS.length}단계 중 ${done}단계 완료`}
+    >
       {STEPS.map((l, i) => (
         <span
           key={l}

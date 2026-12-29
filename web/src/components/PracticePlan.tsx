@@ -6,8 +6,8 @@ const POLL_MS = 3000;
 
 const WHEN: Record<DrillWhen, string> = {
   before: "① 목적을 쓸 때",
-  reading: "읽는 중 · ②",
-  after: "③ 을 쓸 때",
+  reading: "읽는 중",
+  after: "② 생각을 쓸 때",
   anytime: "언제든",
 };
 

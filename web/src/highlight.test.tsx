@@ -181,7 +181,7 @@ test("thought flow: claims in order, drift and gaps on the claim they belong to"
   render(<ThoughtFlow fb={fb} />);
   const flow = screen.getByRole("figure", { name: "생각의 흐름도" });
   const text = flow.textContent ?? "";
-  expect(text.indexOf("① 나의 목적")).toBeLessThan(text.indexOf("② 내가 읽은 의도"));
+  expect(text.indexOf("① 나의 목적")).toBeLessThan(text.indexOf("내가 읽은 의도 (예전)"));
   expect(text.indexOf("주장 1")).toBeLessThan(text.lastIndexOf("주장 2"));
   expect(text.lastIndexOf("주장 2")).toBeLessThan(text.indexOf("AI 정리"));
   expect(text).toContain("↓ 주장 2 에서 달라짐");

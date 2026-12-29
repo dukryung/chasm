@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// feedbackA runs feedback A on a new text entry (fakeCoach gives one confirmation finding).
+// entryWithA runs the feedback on a new text entry (fakeCoach gives one confirmation finding).
 func (a *app) entryWithA(category any) (entry, finding int64) {
 	a.t.Helper()
 	var out struct {
@@ -14,25 +14,25 @@ func (a *app) entryWithA(category any) (entry, finding int64) {
 	}
 	a.do("POST", "/api/entries", map[string]any{"kind": "text", "title": "금리", "text": article, "category_id": category}, &out)
 	a.fb.Wait()
-	a.write(out.ID, "intent", myIntent)
+	a.write(out.ID, "reflection", myThought)
 	a.write(out.ID, "purpose", myPurpose)
-	if code := a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", out.ID), map[string]string{"stage": "A"}, nil); code != 202 {
+	if code := a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", out.ID), map[string]string{"stage": "B"}, nil); code != 202 {
 		a.t.Fatalf("A: %d", code)
 	}
 	a.fb.Wait()
 	st := a.state(out.ID)
-	if st.A == nil || len(st.A.Findings) == 0 {
-		a.t.Fatalf("no findings: %+v", st.A)
+	if st.B == nil || len(st.B.Findings) == 0 {
+		a.t.Fatalf("no findings: %+v", st.B)
 	}
 	var fid struct {
-		A struct {
+		B struct {
 			Findings []struct {
 				ID int64 `json:"id"`
 			} `json:"findings"`
-		} `json:"a"`
+		} `json:"b"`
 	}
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", out.ID), nil, &fid)
-	return out.ID, fid.A.Findings[0].ID
+	return out.ID, fid.B.Findings[0].ID
 }
 
 type stat struct {
@@ -144,23 +144,23 @@ func TestAnswerSurvivesRerun(t *testing.T) {
 	e, fid := a.entryWithA(nil)
 	a.do("PATCH", fmt.Sprintf("/api/findings/%d", fid), map[string]string{"status": "rejected", "note": "근거를 일부러 찾았다"}, nil)
 	for i := 0; i < 2; i++ {
-		a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+		a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "B"}, nil)
 		a.fb.Wait()
 	}
 	if s := a.stats("")["confirmation"]; s.Rejected != 1 || s.Proposed != 0 || s.Accepted != 0 {
 		t.Errorf("after reruns: %+v", s)
 	}
 	var st struct {
-		A struct {
+		B struct {
 			Findings []struct {
 				ID     int64  `json:"id"`
 				Status string `json:"status"`
 				Note   string `json:"note"`
 			} `json:"findings"`
-		} `json:"a"`
+		} `json:"b"`
 	}
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e), nil, &st)
-	f := st.A.Findings[0]
+	f := st.B.Findings[0]
 	if f.ID == fid || f.Status != "rejected" || f.Note != "근거를 일부러 찾았다" {
 		t.Fatalf("answer not carried: %+v", f)
 	}
@@ -172,7 +172,7 @@ func TestAnswerSurvivesRerun(t *testing.T) {
 		t.Errorf("to_review %d", list[0].ToReview)
 	}
 	// The rebuttal reaches the AI once, not once per rerun.
-	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "B"}, nil)
 	a.fb.Wait()
 	calls := a.ai.Calls()
 	if n := strings.Count(calls[len(calls)-1].Prompt, "근거를 일부러 찾았다"); n != 1 {
@@ -180,13 +180,13 @@ func TestAnswerSurvivesRerun(t *testing.T) {
 	}
 
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e), nil, &st)
-	a.do("PATCH", fmt.Sprintf("/api/findings/%d", st.A.Findings[0].ID), map[string]string{"status": "proposed"}, nil)
+	a.do("PATCH", fmt.Sprintf("/api/findings/%d", st.B.Findings[0].ID), map[string]string{"status": "proposed"}, nil)
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e), nil, &st)
-	if g := st.A.Findings[0]; g.Status != "proposed" || g.Note != "근거를 일부러 찾았다" {
+	if g := st.B.Findings[0]; g.Status != "proposed" || g.Note != "근거를 일부러 찾았다" {
 		t.Errorf("undo lost the note: %+v", g)
 	}
 	// An undone answer stays undone after another rerun.
-	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "B"}, nil)
 	a.fb.Wait()
 	if s := a.stats("")["confirmation"]; s.Proposed != 1 || s.Rejected != 0 {
 		t.Errorf("undone answer came back: %+v", s)
@@ -202,7 +202,7 @@ func TestAnswerNotCarriedToAnotherSentence(t *testing.T) {
 	if _, err := a.store.DB.Exec(`UPDATE findings SET quote_user = '예전에 짚은 다른 문장' WHERE id = ?`, fid); err != nil {
 		t.Fatal(err)
 	}
-	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "A"}, nil)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e), map[string]string{"stage": "B"}, nil)
 	a.fb.Wait()
 	if s := a.stats("")["confirmation"]; s.Accepted != 1 || s.Proposed != 1 {
 		t.Errorf("stats: %+v", s)
@@ -230,7 +230,7 @@ func TestRebuttalReachesNextAnalysis(t *testing.T) {
 	calls := a.ai.Calls()
 	var last string
 	for _, c := range calls {
-		if strings.Contains(string(c.Schema), "author_intent") {
+		if strings.Contains(string(c.Schema), "past_conflicts") {
 			last = c.Prompt
 		}
 	}
@@ -251,7 +251,7 @@ func TestRecurrenceAndCategoryStats(t *testing.T) {
 
 	e2, _ := a.entryWithA(cat.ID)
 	var st struct {
-		A struct {
+		B struct {
 			Findings []struct {
 				Recurrence struct {
 					Before           int    `json:"before"`
@@ -259,10 +259,10 @@ func TestRecurrenceAndCategoryStats(t *testing.T) {
 					Category         string `json:"category"`
 				} `json:"recurrence"`
 			} `json:"findings"`
-		} `json:"a"`
+		} `json:"b"`
 	}
 	a.do("GET", fmt.Sprintf("/api/entries/%d/feedback", e2), nil, &st)
-	if r := st.A.Findings[0].Recurrence; r.Before != 1 || r.BeforeInCategory != 1 || r.Category != "경제" {
+	if r := st.B.Findings[0].Recurrence; r.Before != 1 || r.BeforeInCategory != 1 || r.Category != "경제" {
 		t.Errorf("recurrence: %+v", r)
 	}
 	if s := a.stats("")["confirmation"]; s.TopCategory != "경제" {
@@ -273,7 +273,7 @@ func TestRecurrenceAndCategoryStats(t *testing.T) {
 	}
 
 	// Feedback A again: the unanswered finding of e2 is replaced, not counted twice.
-	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e2), map[string]string{"stage": "A"}, nil)
+	a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", e2), map[string]string{"stage": "B"}, nil)
 	a.fb.Wait()
 	if s := a.stats("")["confirmation"]; s.Proposed != 1 || s.Accepted != 1 {
 		t.Errorf("after rerun: %+v", s)

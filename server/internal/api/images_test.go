@@ -245,8 +245,8 @@ func TestFeedbackShowsPicturesToTheAI(t *testing.T) {
 	a.do("GET", fmt.Sprintf("/api/entries/%d", id), nil, &e)
 	a.do("PUT", fmt.Sprintf("/api/entries/%d/source", id), map[string]string{"text": e.Text + fmt.Sprintf("\n\n![도표](img:%d)", pic)}, nil)
 	a.write(id, "purpose", myPurpose)
-	a.write(id, "intent", myIntent+fmt.Sprintf("\n\n![내 메모](img:%d)\n\n![남의 그림](img:999)", pic))
-	if code := a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "A"}, nil); code != 202 {
+	a.write(id, "reflection", myThought+fmt.Sprintf("\n\n![내 메모](img:%d)\n\n![남의 그림](img:999)", pic))
+	if code := a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "B"}, nil); code != 202 {
 		t.Fatalf("feedback: %d", code)
 	}
 	a.fb.Wait()

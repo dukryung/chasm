@@ -87,18 +87,12 @@ function Editor({
 
   const fbA = feedback.state?.a ?? null;
   const fbB = feedback.state?.b ?? null;
-  const aDone = fbA?.status === "done";
-  // Once feedback A has been seen, re-running it does not lock ③ again.
-  const [aSeen, setASeen] = useState(entry.status !== "draft");
-  useEffect(() => {
-    if (aDone) setASeen(true);
-  }, [aDone]);
-  const firstDone = intent.value.trim() !== "" && purpose.value.trim() !== "";
-  // ② opens once ① (my purpose, before reading) is written; text already in ② keeps it open.
-  const secondOpen = purpose.value.trim() !== "" || intent.value.trim() !== "";
-  // ③ opens after feedback A (entries written before M2 keep their ③ open).
-  const thirdOpen =
-    aSeen || (entry.texts.reflection?.body ?? "").trim() !== "" || reflection.value.trim() !== "";
+  // ② my thoughts opens once ① (my purpose, written before reading) is there; text already in ②
+  // keeps it open. The author's intent and feedback A belong to the old order: shown read-only.
+  const secondOpen = purpose.value.trim() !== "" || reflection.value.trim() !== "";
+  const ready = purpose.value.trim() !== "" && reflection.value.trim() !== "";
+  const oldIntent = (entry.texts.intent?.body ?? "").trim();
+  const oldA = fbA?.status === "done" ? fbA : null;
   const current = { intent: intent.value, purpose: purpose.value, reflection: reflection.value };
 
   // Highlights in the source: where the AI found the grounds for its judgements.
@@ -293,10 +287,8 @@ function Editor({
         }}
       >
         <Step done={purpose.value.trim() !== ""}>① 나의 목적</Step>
-        <Step done={intent.value.trim() !== ""}>② 화자의 의도</Step>
-        <Step done={aSeen}>피드백 A</Step>
-        <Step done={reflection.value.trim() !== ""}>③ 나의 생각</Step>
-        <Step done={fbB?.status === "done" || entry.status === "b_done"}>피드백 B</Step>
+        <Step done={reflection.value.trim() !== ""}>② 나의 생각</Step>
+        <Step done={fbB?.status === "done" || entry.status === "b_done"}>피드백</Step>
       </ol>
 
       <div
@@ -339,17 +331,32 @@ function Editor({
             rows={5}
             {...purpose}
           />
+          {(oldIntent !== "" || oldA) && (
+            <details className="card" style={{ padding: "12px 16px" }}>
+              <summary style={{ cursor: "pointer", fontSize: 13, color: "var(--fg-2)" }}>
+                예전 방식의 기록 · 화자의 의도{oldA ? "와 피드백 A" : ""} (읽기 전용)
+              </summary>
+              {oldIntent !== "" && (
+                <RichText
+                  text={oldIntent}
+                  style={{ marginTop: 12, fontSize: 14, lineHeight: 1.7, color: "var(--fg-2)" }}
+                />
+              )}
+              {oldA && <FeedbackAView fb={oldA} stale="" busy />}
+            </details>
+          )}
+
           {secondOpen ? (
             <FieldEditor
               entryId={entry.id}
-              field="intent"
-              label="② 화자가 말하려는 것"
-              hint="글을 다 읽고, AI 의 해석을 보기 전에 화자가 하려던 말을 내 말로 요약해요."
-              rows={6}
-              {...intent}
+              field="reflection"
+              label="② 나의 생각"
+              hint="다 읽고 난 뒤 생각을 정리해요. ① 목적에 맞는 답을 얻었는지, 무엇에 동의하고 무엇에 동의하지 않는지와 그 이유."
+              rows={10}
+              {...reflection}
             />
           ) : (
-            <Locked title="② 화자가 말하려는 것">
+            <Locked title="② 나의 생각">
               ① 목적을 먼저 적으면 열립니다. 읽기 전에 무엇을 얻고 싶은지부터 정해요.
             </Locked>
           )}
@@ -365,63 +372,27 @@ function Editor({
             </p>
           )}
 
-          {aDone && fbA ? (
-            <FeedbackAView
-              fb={fbA}
-              stale={staleFields(fbA, current, ["purpose", "intent"])}
+          {fbB?.status === "done" ? (
+            <FeedbackBView
+              fb={fbB}
+              stale={staleFields(fbB, current, ["purpose", "reflection"])}
               busy={asking || unsaved}
-              onRerun={() => ask("A")}
+              onRerun={() => ask("B")}
             />
           ) : (
             <FeedbackPending
-              stage="A"
-              fb={fbA}
-              ready={firstDone}
+              stage="B"
+              fb={fbB}
+              ready={ready}
               busy={asking || unsaved}
               hint={
-                firstDone
-                  ? "AI 가 글의 의도와 내 읽기를 비교하고, 목적이 타당한지 짚어 줍니다."
-                  : "① 목적과 ② 화자의 의도를 쓰면 받을 수 있어요. 그전까지 AI 의 해석은 보이지 않아요."
+                ready
+                  ? "AI 가 원문(그림 포함)과 ①② 를 보고 생각의 흐름을 그리고, 짚은 사고 패턴마다 더 정확하고 빠르게 추론하도록 고치는 방법과 지금 해 볼 연습을 제시해요."
+                  : "① 목적과 ② 나의 생각을 쓰면 받을 수 있어요."
               }
-              onRequest={() => ask("A")}
+              onRequest={() => ask("B")}
             />
           )}
-
-          {thirdOpen ? (
-            <FieldEditor
-              entryId={entry.id}
-              field="reflection"
-              label="③ 나의 생각"
-              hint="① 나의 목적과 ② 화자의 의도가 맞았는지, 읽고 난 감상과 생각. 동의하지 않는 부분은 왜 그런지도 적어 주세요."
-              rows={10}
-              {...reflection}
-            />
-          ) : (
-            <Locked title="③ 나의 생각">피드백 A 를 받은 뒤에 열립니다.</Locked>
-          )}
-
-          {thirdOpen &&
-            (fbB?.status === "done" ? (
-              <FeedbackBView
-                fb={fbB}
-                stale={staleFields(fbB, current, ["purpose", "intent", "reflection"])}
-                busy={asking || unsaved}
-                onRerun={() => ask("B")}
-              />
-            ) : (
-              <FeedbackPending
-                stage="B"
-                fb={fbB}
-                ready={aSeen && reflection.value.trim() !== ""}
-                busy={asking || unsaved}
-                hint={
-                  aSeen
-                    ? "③을 쓰면 마지막 피드백으로 생각의 흐름을 그리고, 무의식적으로 따라간 생각, 부족한 점과 더 발전시킬 점, 다음에 해 볼 연습을 추천해 줍니다."
-                    : "피드백 A 를 받은 뒤에 받을 수 있어요."
-                }
-                onRequest={() => ask("B")}
-              />
-            ))}
         </section>
       </div>
     </HighlightContext.Provider>

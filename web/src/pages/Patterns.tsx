@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, type Category, type PatternFinding, type PatternStat } from "../api";
 import { CategoryPicker, shortDate } from "../components/bits";
+import { stageName } from "../components/Feedback";
 import { PracticePlan } from "../components/PracticePlan";
 
 const STATE: Record<string, { label: string; color: string }> = {
@@ -230,7 +231,7 @@ function PatternRow({
                 {f.entry_title}
               </Link>
               <span style={{ marginLeft: 8, fontSize: 12, color: "var(--muted)" }}>
-                {[f.category, `피드백 ${f.stage}`, shortDate(f.created_at), ANSWER[f.status]]
+                {[f.category, stageName(f.stage), shortDate(f.created_at), ANSWER[f.status]]
                   .filter(Boolean)
                   .join(" · ")}
               </span>

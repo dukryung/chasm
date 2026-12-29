@@ -43,7 +43,7 @@ test("library lists entries and filters by category", async () => {
   at("/", <Route path="/" element={<Library />} />);
   const row = await screen.findByRole("link", { name: /금리 인하는 왜 늦게 오는가/ });
   expect(row).toHaveAttribute("href", "/entries/7");
-  expect(within(row).getByRole("img")).toHaveAccessibleName("5단계 중 1단계 완료");
+  expect(within(row).getByRole("img")).toHaveAccessibleName("3단계 중 0단계 완료");
 
   await userEvent.click(screen.getByRole("button", { name: "경제" }));
   expect(await screen.findByText("이 카테고리에는 아직 글이 없어요")).toBeInTheDocument();
@@ -172,18 +172,65 @@ const feedbackA = {
   suggestion: null,
 };
 
-test("①② autosave, feedback A opens ③", async () => {
+const feedbackB = {
+  a: null,
+  b: {
+    id: 2,
+    stage: "B",
+    status: "done",
+    created_at: "2026-12-29T00:00:00Z",
+    model: "claude-opus-5-5",
+    effort: "high",
+    duration_ms: 61000,
+    texts: { purpose: "금리 경로 판단", reflection: "늦은 인하는 모두 실패다" },
+    result: {
+      purpose: {
+        fit: "partial",
+        valid: true,
+        reasoning: "타당한 목적",
+        problem: "",
+        suggestion: "",
+      },
+      summary: "요약",
+      claims: [],
+      gaps: [],
+      drift: [],
+      past_conflicts: [],
+      unconscious: [],
+      weaknesses: [],
+      strengths: [],
+      practices: [],
+    },
+    findings: [
+      {
+        ...feedbackA.a.findings[0],
+        id: 4,
+        pattern: "overgeneralize",
+        pattern_name: "성급한 일반화",
+        field: "reflection",
+        quote_user: "모두 실패다",
+        fix: {
+          method: "본 사례 수, 반례, 맞는 범위를 먼저 센다",
+          drill: "'모두'를 이 글의 사례 범위로 줄여 다시 쓴다",
+        },
+      },
+    ],
+  },
+  suggestion: null,
+};
+
+test("① then ② my thoughts, then one feedback with ways to fix each pattern", async () => {
   const fetch = mockFetch({
     "GET /api/entries/7": { status: 200, body: entry },
     "GET /api/categories": { status: 200, body: [] },
     "GET /api/entries/7/feedback": [
       { status: 200, body: noFeedback },
-      { status: 200, body: feedbackA },
+      { status: 200, body: feedbackB },
     ],
-    "POST /api/entries/7/feedback": { status: 202, body: { id: 1 } },
-    "PUT /api/entries/7/texts/intent": {
+    "POST /api/entries/7/feedback": { status: 202, body: { id: 2 } },
+    "PUT /api/entries/7/texts/reflection": {
       status: 200,
-      body: { field: "intent", body: "x", version: 1, updated_at: "2026-12-16T00:00:00Z" },
+      body: { field: "reflection", body: "x", version: 1, updated_at: "2026-12-16T00:00:00Z" },
     },
     "PUT /api/entries/7/texts/purpose": {
       status: 200,
@@ -194,31 +241,58 @@ test("①② autosave, feedback A opens ③", async () => {
   const user = userEvent.setup();
 
   expect(await screen.findByText("둘째 문단입니다.")).toBeInTheDocument();
-  const ask = await screen.findByRole("button", { name: "피드백 A 받기" });
+  const ask = await screen.findByRole("button", { name: "피드백 받기" });
   expect(ask).toBeDisabled();
+  expect(screen.queryByText(/화자가 말하려는 것/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /피드백 A/ })).not.toBeInTheDocument();
 
-  expect(screen.queryByLabelText("② 화자가 말하려는 것")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("② 나의 생각")).not.toBeInTheDocument();
   await user.type(screen.getByLabelText("① 이 글에서 얻고 싶은 것"), "금리 경로 판단");
-  await user.type(screen.getByLabelText("② 화자가 말하려는 것"), "늦은 인하는 실패라는 주장");
-  expect(screen.queryByLabelText("③ 나의 생각")).not.toBeInTheDocument();
-
+  await user.type(screen.getByLabelText("② 나의 생각"), "늦은 인하는 모두 실패다");
   await waitFor(() => expect(screen.getByText("자동 저장됨")).toBeInTheDocument(), {
     timeout: 3000,
   });
   const saved = fetch.mock.calls.filter(([p]) =>
-    String(p).startsWith("/api/entries/7/texts/intent"),
+    String(p).startsWith("/api/entries/7/texts/reflection"),
   );
-  expect(JSON.parse(String(saved.at(-1)![1]?.body))).toEqual({ body: "늦은 인하는 실패라는 주장" });
+  expect(JSON.parse(String(saved.at(-1)![1]?.body))).toEqual({ body: "늦은 인하는 모두 실패다" });
 
-  await user.click(screen.getByRole("button", { name: "피드백 A 받기" }));
-  expect(await screen.findByText("인하 시점의 시차를 묻는다.")).toBeInTheDocument();
-  expect(screen.getByText("확증 편향")).toBeInTheDocument();
-  expect(screen.getByLabelText("③ 나의 생각")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "피드백 B 받기" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "피드백 받기" }));
+  expect(await screen.findByText("성급한 일반화")).toBeInTheDocument();
+  const fix = screen.getByLabelText("고치는 방법");
+  expect(fix).toHaveTextContent("본 사례 수, 반례, 맞는 범위를 먼저 센다");
+  expect(fix).toHaveTextContent("지금 해 보기");
+  expect(screen.getByText(/나의 목적 ① — /)).toBeInTheDocument();
   const posted = fetch.mock.calls.find(
     ([p, i]) => p === "/api/entries/7/feedback" && i?.method === "POST",
   );
-  expect(JSON.parse(String(posted![1]?.body))).toEqual({ stage: "A" });
+  expect(JSON.parse(String(posted![1]?.body))).toEqual({ stage: "B" });
+});
+
+test("an entry written the old way keeps its intent and feedback A, read-only", async () => {
+  mockFetch({
+    "GET /api/entries/7": {
+      status: 200,
+      body: {
+        ...entry,
+        status: "a_done",
+        texts: {
+          purpose: { field: "purpose", body: "금리 경로 판단", version: 1, updated_at: "" },
+          intent: { field: "intent", body: "예전에 쓴 의도 요약", version: 1, updated_at: "" },
+        },
+      },
+    },
+    "GET /api/categories": { status: 200, body: [] },
+    "GET /api/entries/7/feedback": { status: 200, body: feedbackA },
+  });
+  at("/entries/7", <Route path="/entries/:id" element={<EntryPage />} />);
+  const user = userEvent.setup();
+  const old = await screen.findByText(/예전 방식의 기록/);
+  await user.click(old);
+  expect(screen.getByText("예전에 쓴 의도 요약")).toBeInTheDocument();
+  expect(screen.getByText("인하 시점의 시차를 묻는다.")).toBeInTheDocument();
+  expect(screen.getByLabelText("② 나의 생각")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /피드백 A/ })).not.toBeInTheDocument();
 });
 
 test("applying the AI category suggestion creates the category", async () => {
