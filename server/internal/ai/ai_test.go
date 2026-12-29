@@ -75,3 +75,25 @@ func TestCLICancelKillsChildren(t *testing.T) {
 		t.Errorf("took %s: a child kept the pipe open", took)
 	}
 }
+
+func TestCLIImages(t *testing.T) {
+	ok := `{"type":"result","subtype":"success","is_error":false,"structured_output":{"ok":true}}`
+	bin, argsFile := fakeClaude(t, ok)
+	pic := filepath.Join(t.TempDir(), "abc.png")
+	os.WriteFile(pic, []byte("png"), 0o600)
+	if _, err := NewCLI(bin, "opus", "high", 1).Run(context.Background(), Request{Prompt: "p", Schema: []byte(`{}`),
+		Images: map[string]string{"img-7.png": pic}}); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := os.ReadFile(argsFile)
+	// Allowed, and copied into the work folder (listed by ls).
+	if !strings.Contains(string(args), "Read(./img-7.png)") || !strings.HasSuffix(strings.TrimSpace(strings.Split(string(args), "JSON")[0]), "img-7.png") {
+		t.Errorf("image not given:\n%s", args)
+	}
+	for _, bad := range []string{"../x.png", "-r.png", "a/b.png", "source.pdf", "x.svg"} {
+		if _, err := NewCLI(bin, "opus", "high", 1).Run(context.Background(), Request{Prompt: "p", Schema: []byte(`{}`),
+			Images: map[string]string{bad: pic}}); err == nil {
+			t.Errorf("accepted name %q", bad)
+		}
+	}
+}

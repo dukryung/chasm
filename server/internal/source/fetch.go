@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +44,8 @@ type Article struct {
 	Runes int    `json:"runes"`
 	Pages int    `json:"pages,omitempty"`
 	Hash  string `json:"-"`
+	// PageTexts is a PDF's text page by page, when it was read that way (to place its pictures).
+	PageTexts []string `json:"-"`
 }
 
 // Fetcher downloads web pages. The zero value refuses private addresses; tests may allow them.
@@ -186,8 +190,8 @@ func Extract(body []byte, contentType string, pageURL *url.URL) (*Article, error
 	if err != nil || a.Node == nil {
 		return nil, ErrNotArticle
 	}
-	text := paragraphs(a.Node)
-	if utf8.RuneCountInString(text) < MinTextRunes {
+	text := paragraphsWithImages(a.Node, pageURL)
+	if utf8.RuneCountInString(RemoteImages.ReplaceAllString(text, "")) < MinTextRunes {
 		return nil, ErrNotArticle
 	}
 	title := strings.TrimSpace(a.Title)
@@ -198,7 +202,12 @@ func Extract(body []byte, contentType string, pageURL *url.URL) (*Article, error
 	if site == "" {
 		site = strings.TrimPrefix(pageURL.Hostname(), "www.")
 	}
-	return newArticle(title, text, pageURL.String(), site), nil
+	art := newArticle(title, text, pageURL.String(), site)
+	// The hash leaves the picture addresses out: they change (signed CDN links) while the article
+	// does not, and articles saved before pictures were kept must still be found again.
+	sum := sha256.Sum256([]byte(normalize(RemoteImages.ReplaceAllString(text, ""))))
+	art.Hash = hex.EncodeToString(sum[:])
+	return art, nil
 }
 
 // FromText wraps pasted text.
@@ -224,13 +233,37 @@ var blockTags = map[string]bool{"p": true, "h1": true, "h2": true, "h3": true, "
 	"h6": true, "li": true, "blockquote": true, "pre": true, "figcaption": true, "dd": true, "dt": true, "td": true}
 
 // paragraphs collects the text of block elements, one paragraph per block.
-func paragraphs(root *html.Node) string {
+func paragraphs(root *html.Node) string { return paragraphsWithImages(root, nil) }
+
+// RemoteImages matches the picture lines Extract leaves in a page's text: ![설명](https://…).
+// The caller downloads each and puts the stored picture in its place (or drops the line).
+var RemoteImages = regexp.MustCompile(`(?m)^!\[([^\]\n]*)\]\((https?://[^)\s]+)\)$`)
+
+// paragraphsWithImages is paragraphs that also keeps, when base is set, each picture of the
+// article where it stands, as a line ![설명](절대 주소).
+func paragraphsWithImages(root *html.Node, base *url.URL) string {
 	var out []string
+	image := func(n *html.Node) {
+		if base == nil {
+			return
+		}
+		if u := imageURL(n, base); u != "" {
+			alt := collapse(strings.NewReplacer("[", " ", "]", " ").Replace(attr(n, "alt")))
+			out = append(out, "!["+clip(alt, 200)+"]("+u+")")
+		}
+	}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "img" {
+			image(n)
+			return
+		}
 		if n.Type == html.ElementNode && blockTags[n.Data] && !hasBlockChild(n) {
 			if t := collapse(textOf(n)); t != "" {
 				out = append(out, t)
+			}
+			for _, img := range imagesIn(n) {
+				image(img)
 			}
 			return
 		}
@@ -243,6 +276,55 @@ func paragraphs(root *html.Node) string {
 		return normalize(textOf(root))
 	}
 	return strings.Join(out, "\n\n")
+}
+
+func attr(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+func imagesIn(n *html.Node) []*html.Node {
+	var out []*html.Node
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode && c.Data == "img" {
+			out = append(out, c)
+		} else {
+			out = append(out, imagesIn(c)...)
+		}
+	}
+	return out
+}
+
+// imageURL is the absolute http(s) address of an <img>, preferring the real file over a lazy-load
+// placeholder. Tiny pictures that say their size (icons, tracking pixels) are skipped.
+func imageURL(n *html.Node, base *url.URL) string {
+	for _, k := range []string{"width", "height"} {
+		if v, err := strconv.Atoi(attr(n, k)); err == nil && v > 0 && v < 48 {
+			return ""
+		}
+	}
+	src := attr(n, "src")
+	for _, k := range []string{"data-src", "data-original", "data-lazy-src"} {
+		if v := attr(n, k); v != "" && (src == "" || strings.HasPrefix(src, "data:")) {
+			src = v
+		}
+	}
+	if src == "" || strings.HasPrefix(src, "data:") {
+		if f := strings.Fields(attr(n, "srcset")); len(f) > 0 {
+			src = f[0]
+		}
+	}
+	u, err := base.Parse(strings.TrimSpace(src))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	u.Fragment = ""
+	// Parentheses and spaces would end the picture line early (Foo_(bar).jpg is common).
+	return strings.NewReplacer("(", "%28", ")", "%29", " ", "%20").Replace(u.String())
 }
 
 func hasBlockChild(n *html.Node) bool {
@@ -279,6 +361,9 @@ func textOf(n *html.Node) string {
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // normalize keeps paragraph breaks (blank lines) and tidies everything else.
+// Normalize tidies text: one blank line between paragraphs, single spaces inside lines.
+func Normalize(s string) string { return normalize(s) }
+
 func normalize(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 	var paras []string
@@ -307,4 +392,42 @@ func clip(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n-1]) + "…"
+}
+
+// Download fetches a file (an image of an article) with the same address checks as Fetch.
+// It returns at most max bytes and fails when the file is larger. referer, if set, is sent:
+// some sites serve their images only to their own pages.
+func (f *Fetcher) Download(ctx context.Context, rawURL, accept, referer string, max int64) ([]byte, string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, "", ErrBadURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, "", ErrBadURL
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; chasm-reader/0.1)")
+	req.Header.Set("Accept", accept)
+	if r, err := url.Parse(referer); err == nil && (r.Scheme == "http" || r.Scheme == "https") {
+		req.Header.Set("Referer", r.String())
+	}
+	res, err := f.client().Do(req)
+	if err != nil {
+		if errors.Is(err, ErrPrivateAddr) {
+			return nil, "", ErrPrivateAddr
+		}
+		return nil, "", fmt.Errorf("가져오지 못했습니다: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("가져오지 못했습니다 (HTTP %d)", res.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(res.Body, max+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("가져오지 못했습니다: %w", err)
+	}
+	if int64(len(body)) > max {
+		return nil, "", fmt.Errorf("파일이 너무 큽니다 (%dMB 초과)", max>>20)
+	}
+	return body, res.Header.Get("Content-Type"), nil
 }

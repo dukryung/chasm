@@ -237,3 +237,78 @@ mark.hl sup {
     transition: none !important;
   }
 }
+
+/* 그림이 들어가는 편집기 (RichEditor): 테두리 하나 안에 글 칸과 그림이 번갈아 놓인다 */
+.rich {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.rich:focus-within {
+  border-color: var(--fg-2);
+}
+.rich textarea {
+  width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1.7;
+  resize: none;
+  overflow: hidden;
+}
+.rich textarea:focus-visible {
+  outline: none;
+}
+.rich-img {
+  margin: 6px 0;
+}
+.rich-img img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.rich-img input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.rich-img button,
+.rich-tools button {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+.rich-tools button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.rich-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.rich-tools input {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}

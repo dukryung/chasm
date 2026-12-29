@@ -2,13 +2,15 @@
 //
 //	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
 //	chasm set-password   set the login ID and password (password asked twice, no echo)
-//	chasm reextract      extract the text of every stored PDF again (after the extractor improved)
+//	chasm reextract      extract the text (and pictures) of every stored PDF again; sources that
+//	                     already hold pictures are kept as they are
 //
 // Settings come from the environment: CHASM_ADDR, CHASM_DATA (default data: database and
 // uploaded PDFs), CHASM_DB (default $CHASM_DATA/chasm.db),
 // CHASM_WEB_DIR (default ../web/dist when it exists), CHASM_HOSTS (comma-separated host names to
 // answer to besides 127.0.0.1, localhost and ::1), CHASM_PDFTOTEXT (default pdftotext; "off" uses
-// only the built-in parser).
+// only the built-in parser), CHASM_PDFIMAGES and CHASM_PDFTOPPM (poppler's tools for the pictures
+// of a PDF; "off" turns each off).
 package main
 
 import (
@@ -34,6 +36,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
@@ -72,10 +75,14 @@ func env(key, def string) string {
 func dataDir() string { return env("CHASM_DATA", "data") }
 
 func init() {
-	if v := os.Getenv("CHASM_PDFTOTEXT"); v == "off" {
-		source.PDFToText = ""
-	} else if v != "" {
-		source.PDFToText = v
+	// poppler tools: a path or name each, or "off".
+	for env, bin := range map[string]*string{"CHASM_PDFTOTEXT": &source.PDFToText,
+		"CHASM_PDFIMAGES": &source.PDFImages, "CHASM_PDFTOPPM": &source.PDFToPPM} {
+		if v := os.Getenv(env); v == "off" {
+			*bin = ""
+		} else if v != "" {
+			*bin = v
+		}
 	}
 }
 
@@ -90,7 +97,7 @@ func reextract() error {
 	}
 	defer closeDB()
 	rows, err := store.DB.QueryContext(ctx, `SELECT id, user_id, title, file_path, COALESCE(text, '')
-		FROM sources WHERE kind = 'pdf' AND file_path IS NOT NULL`)
+		FROM sources WHERE kind = 'pdf' AND file_path IS NOT NULL AND edited_at IS NULL`)
 	if err != nil {
 		return err
 	}
@@ -112,7 +119,13 @@ func reextract() error {
 		return err
 	}
 	changed := 0
+	imgs := &images.Service{DB: store.DB, DataDir: dataDir()}
 	for _, s := range all {
+		if len(images.Refs(s.text)) > 0 {
+			// Already has pictures, perhaps placed or edited by the user: keep it.
+			fmt.Printf("건너뜀 %q: 이미 그림이 들어 있음\n", s.title)
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(dataDir(), s.path))
 		if err != nil {
 			fmt.Printf("건너뜀 %q: 파일을 읽지 못함 (%v)\n", s.title, err)
@@ -123,12 +136,24 @@ func reextract() error {
 			fmt.Printf("건너뜀 %q: %v\n", s.title, err)
 			continue
 		}
+		text, err := imgs.PlacePDF(ctx, s.uid, data, a)
+		if err != nil {
+			fmt.Printf("%q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
+		}
+		a.Text = text
 		if a.Text == s.text || a.Text == "" {
 			continue
 		}
-		if _, err := store.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE id = ? AND user_id = ?`,
-			a.Text, s.id, s.uid); err != nil {
+		// Only a row nobody touched since it was read: the server may be running and the user may
+		// have edited this source meanwhile.
+		res, err := store.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE id = ? AND user_id = ?
+			AND edited_at IS NULL AND COALESCE(text, '') = ?`, a.Text, s.id, s.uid, s.text)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			fmt.Printf("건너뜀 %q: 그사이 원문이 바뀜\n", s.title)
+			continue
 		}
 		changed++
 		fmt.Printf("다시 뽑음 %q: %d자 → %d자\n", s.title, len([]rune(s.text)), a.Runes)
@@ -194,6 +219,7 @@ func serve() error {
 	defer pl.Close()
 
 	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv, Plan: pl,
+		Images:  &images.Service{DB: store.DB, DataDir: dataDir(), Fetcher: &source.Fetcher{}},
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {
 		s.AllowedHosts = strings.Split(h, ",")

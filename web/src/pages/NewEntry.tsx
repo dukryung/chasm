@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { RichEditor } from "../components/RichEditor";
 import { api, ApiError, type Category, type Preview } from "../api";
 import { CategoryPicker, minutes } from "../components/bits";
 
@@ -246,19 +247,13 @@ export function NewEntry() {
               >
                 본문
               </label>
-              <textarea
+              <RichEditor
                 id="body"
-                placeholder="읽을 글을 붙여 넣으세요"
+                placeholder="읽을 글을 붙여 넣으세요. 글과 그림을 함께 복사해 붙여 넣으면 그림도 그 자리에 들어가요."
                 value={text}
-                onChange={(e) => setText(e.target.value)}
-                style={{
-                  ...input,
-                  marginTop: 8,
-                  height: 260,
-                  padding: 12,
-                  lineHeight: 1.7,
-                  resize: "vertical",
-                }}
+                onChange={setText}
+                minRows={10}
+                style={{ marginTop: 8 }}
               />
             </>
           )}

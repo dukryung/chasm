@@ -246,3 +246,33 @@ test("applying the AI category suggestion creates the category", async () => {
   expect(JSON.parse(String(patch![1]?.body))).toEqual({ category_id: 4 });
   expect(screen.getByLabelText("카테고리")).toHaveValue("4");
 });
+
+test("the source shows its pictures and can be edited", async () => {
+  const withPicture = {
+    ...entry,
+    text: "첫 문단입니다.\n\n![금리 추이](img:4)\n\n둘째 문단입니다.",
+  };
+  const fetch = mockFetch({
+    "GET /api/entries/7": { status: 200, body: withPicture },
+    "GET /api/categories": { status: 200, body: [] },
+    "GET /api/entries/7/feedback": { status: 200, body: noFeedback },
+    "PUT /api/entries/7/source": { status: 200, body: { ok: true } },
+  });
+  at("/entries/7", <Route path="/entries/:id" element={<EntryPage />} />);
+  const user = userEvent.setup();
+  const pic = await screen.findByRole("img", { name: "금리 추이" });
+  expect(pic).toHaveAttribute("src", "/api/images/4");
+  expect(screen.queryByText(/img:4/)).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "원문 고치기" }));
+  const first = document.getElementById("source-editor") as HTMLTextAreaElement;
+  expect(first.value).toBe("첫 문단입니다.");
+  await user.type(first, " 덧붙임");
+  await user.click(screen.getByRole("button", { name: "원문 저장" }));
+  await waitFor(() => expect(screen.getByText("첫 문단입니다. 덧붙임")).toBeInTheDocument());
+  const put = fetch.mock.calls.find(([p]) => p === "/api/entries/7/source");
+  expect(JSON.parse(String(put![1]?.body))).toEqual({
+    text: "첫 문단입니다. 덧붙임\n\n![금리 추이](img:4)\n\n둘째 문단입니다.",
+  });
+  expect(screen.getByRole("img", { name: "금리 추이" })).toBeInTheDocument();
+});

@@ -20,6 +20,8 @@ import {
   type Piece,
 } from "../highlight";
 import { useAutosave } from "../useAutosave";
+import { RichEditor } from "../components/RichEditor";
+import { countRunes, Figure, imageOf, maskImages, RichText } from "../rich";
 
 export function EntryPage() {
   const id = Number(useParams().id);
@@ -47,7 +49,13 @@ export function EntryPage() {
     );
   if (!entry) return null;
   return (
-    <Editor key={entry.id} entry={entry} categories={categories} setCategories={setCategories} />
+    <Editor
+      key={entry.id}
+      entry={entry}
+      categories={categories}
+      setCategories={setCategories}
+      onSourceSaved={(text) => setEntry({ ...entry, text })}
+    />
   );
 }
 
@@ -58,10 +66,12 @@ function Editor({
   entry,
   categories,
   setCategories,
+  onSourceSaved,
 }: {
   entry: Entry;
   categories: Category[];
   setCategories: (c: Category[]) => void;
+  onSourceSaved: (text: string) => void;
 }) {
   const navigate = useNavigate();
   const intent = useAutosave(entry.id, "intent", entry.texts.intent);
@@ -92,7 +102,10 @@ function Editor({
   const current = { intent: intent.value, purpose: purpose.value, reflection: reflection.value };
 
   // Highlights in the source: where the AI found the grounds for its judgements.
-  const marks = useMemo(() => collectMarks(entry.text, fbA, fbB), [entry.text, fbA, fbB]);
+  const marks = useMemo(
+    () => collectMarks(maskImages(entry.text), fbA, fbB),
+    [entry.text, fbA, fbB],
+  );
   const sourceRef = useRef<HTMLDivElement>(null);
   const [activeMark, setActiveMark] = useState("");
   const links = useMemo<HighlightLinks>(
@@ -297,6 +310,7 @@ function Editor({
       >
         <Source
           entry={entry}
+          onSaved={onSourceSaved}
           marks={marks}
           active={activeMark}
           bodyRef={sourceRef}
@@ -432,12 +446,14 @@ function Step({ done, children }: { done: boolean; children: ReactNode }) {
 
 function Source({
   entry,
+  onSaved,
   marks,
   active,
   bodyRef,
   onMark,
 }: {
   entry: Entry;
+  onSaved: (text: string) => void;
   marks: Mark[];
   active: string;
   bodyRef: React.RefObject<HTMLDivElement | null>;
@@ -445,7 +461,24 @@ function Source({
 }) {
   const paras = entry.text ? paragraphs(entry.text) : [];
   const kinds = new Set(marks.map((m) => m.kind));
-  const runes = [...entry.text].length;
+  const runes = countRunes(entry.text);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const save = async () => {
+    if (draft === null) return;
+    setSaving(true);
+    setSaveError("");
+    try {
+      await api.updateSource(entry.id, draft);
+      onSaved(draft.trim());
+      setDraft(null);
+    } catch (e) {
+      setSaveError(e instanceof ApiError ? e.message : "저장하지 못했어요");
+    } finally {
+      setSaving(false);
+    }
+  };
   const meta =
     entry.kind === "url"
       ? entry.site
@@ -491,16 +524,34 @@ function Source({
             원본 열기 ↗
           </a>
         )}
-        {entry.has_file && (
-          <a
-            href={`/api/entries/${entry.id}/file`}
-            target="_blank"
-            rel="noreferrer"
-            style={{ fontSize: 13, color: "var(--blue)" }}
-          >
-            PDF 열기 ↗
-          </a>
-        )}
+        <span style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          {entry.has_file && (
+            <a
+              href={`/api/entries/${entry.id}/file`}
+              target="_blank"
+              rel="noreferrer"
+              style={{ fontSize: 13, color: "var(--blue)" }}
+            >
+              PDF 열기 ↗
+            </a>
+          )}
+          {draft === null && (
+            <button
+              type="button"
+              onClick={() => setDraft(entry.text)}
+              style={{
+                border: 0,
+                background: "none",
+                padding: 0,
+                color: "var(--blue)",
+                fontSize: 13,
+                cursor: "pointer",
+              }}
+            >
+              원문 고치기
+            </button>
+          )}
+        </span>
       </div>
       {marks.length > 0 && <Legend kinds={kinds} />}
       <div ref={bodyRef} style={{ padding: "24px 28px", maxHeight: "70vh", overflowY: "auto" }}>
@@ -515,32 +566,80 @@ function Source({
         >
           {entry.title}
         </h2>
-        {paras.length === 0 ? (
+        {draft !== null ? (
+          <div style={{ marginTop: 16 }}>
+            <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--muted)" }}>
+              빠진 그림이나 표를 넣고 글을 다듬을 수 있어요. 저장하면 AI 도 고친 원문과 그림을
+              봅니다. 이미 받은 피드백의 형광 표시는 바뀐 글에서 다시 찾아요.
+            </p>
+            <RichEditor
+              id="source-editor"
+              value={draft}
+              onChange={setDraft}
+              minRows={16}
+              pdf={
+                entry.kind === "pdf" && entry.has_file && entry.pages
+                  ? { entryId: entry.id, pages: entry.pages }
+                  : undefined
+              }
+            />
+            <div style={{ display: "flex", gap: 8, marginTop: 12, alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={save}
+                disabled={saving || draft.trim() === ""}
+              >
+                {saving ? "저장 중…" : "원문 저장"}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setDraft(null);
+                  setSaveError("");
+                }}
+                disabled={saving}
+              >
+                취소
+              </button>
+              {saveError && (
+                <span role="alert" style={{ color: "var(--red)", fontSize: 13 }}>
+                  {saveError}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : paras.length === 0 ? (
           <p style={{ marginTop: 16, color: "var(--fg-2)", fontSize: 14, lineHeight: 1.7 }}>
             이 PDF 에서는 텍스트를 뽑지 못했어요 (스캔본이거나 글꼴 문제). 위의 "PDF 열기"로 원본을
             보며 쓰세요. AI 는 PDF 를 그대로 읽습니다.
           </p>
         ) : (
-          paras.map(([from, to]) => (
-            <p
-              key={from}
-              style={{
-                margin: "16px 0 0",
-                fontSize: 15,
-                lineHeight: 1.85,
-                color: "var(--fg-2)",
-                whiteSpace: "pre-wrap",
-              }}
-            >
-              {pieces(entry.text, from, to, marks).map((pc, k) =>
-                pc.marks.length === 0 ? (
-                  pc.text
-                ) : (
-                  <Highlight key={k} piece={pc} active={active} onMark={onMark} />
-                ),
-              )}
-            </p>
-          ))
+          paras.map(([from, to]) => {
+            const img = imageOf(entry.text.slice(from, to));
+            if (img) return <Figure key={from} {...img} />;
+            return (
+              <p
+                key={from}
+                style={{
+                  margin: "16px 0 0",
+                  fontSize: 15,
+                  lineHeight: 1.85,
+                  color: "var(--fg-2)",
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {pieces(entry.text, from, to, marks).map((pc, k) =>
+                  pc.marks.length === 0 ? (
+                    pc.text
+                  ) : (
+                    <Highlight key={k} piece={pc} active={active} onMark={onMark} />
+                  ),
+                )}
+              </p>
+            );
+          })
         )}
       </div>
     </article>
@@ -593,7 +692,7 @@ function FieldEditor({
             color: "var(--muted)",
           }}
         >
-          {[...value].length}자
+          {countRunes(value)}자
           {version > 1 && (
             <button
               type="button"
@@ -614,22 +713,13 @@ function FieldEditor({
         </span>
       </div>
       <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--muted)" }}>{hint}</p>
-      <textarea
+      <RichEditor
         id={id}
-        rows={rows}
         value={value}
-        onChange={(e) => change(e.target.value)}
+        onChange={change}
         onBlur={flush}
-        style={{
-          marginTop: 12,
-          width: "100%",
-          padding: 14,
-          border: "1px solid var(--border-strong)",
-          borderRadius: 8,
-          fontSize: 15,
-          lineHeight: 1.7,
-          resize: "vertical",
-        }}
+        minRows={rows}
+        style={{ marginTop: 12 }}
       />
       {history && (
         <div
@@ -641,17 +731,14 @@ function FieldEditor({
               <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--muted)" }}>
                 버전 {t.version} · {new Date(t.updated_at).toLocaleString()}
               </div>
-              <p
-                style={{
-                  margin: "4px 0 0",
-                  fontSize: 14,
-                  lineHeight: 1.6,
-                  color: "var(--fg-2)",
-                  whiteSpace: "pre-wrap",
-                }}
-              >
-                {t.body || "(비어 있음)"}
-              </p>
+              {t.body ? (
+                <RichText
+                  text={t.body}
+                  style={{ marginTop: 4, fontSize: 14, lineHeight: 1.6, color: "var(--fg-2)" }}
+                />
+              ) : (
+                <p style={{ margin: "4px 0 0", fontSize: 14, color: "var(--fg-2)" }}>(비어 있음)</p>
+              )}
             </div>
           ))}
         </div>
