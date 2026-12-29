@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dukryung/chasm/server/internal/ai"
+	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/store"
 )
@@ -155,6 +156,13 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 	if m.HasPDF {
 		req.PDF = filepath.Join(s.DataDir, e.FilePath)
 	}
+	// Pictures in the source and in ①②③: the model looks at them too.
+	imgs := &images.Service{DB: s.DB, DataDir: s.DataDir}
+	files, note, err := imgs.ForAI(ctx, uid, m.Text, texts["purpose"], texts["intent"], texts["reflection"])
+	if err != nil {
+		return 0, err
+	}
+	req.Images, req.Prompt = files, note+req.Prompt
 	textsJSON, _ := json.Marshal(texts)
 	reqJSON, _ := json.Marshal(map[string]any{"system": req.System, "prompt": req.Prompt, "pdf": e.FilePath})
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO feedbacks(entry_id, stage, model, effort, request_json, response_json,

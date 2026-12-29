@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/source"
@@ -136,6 +137,13 @@ func (s *Server) fetchPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	// The preview shows where the pictures are; they are downloaded only when the entry is made.
+	a.Text = source.RemoteImages.ReplaceAllStringFunc(a.Text, func(m string) string {
+		if alt := source.RemoteImages.FindStringSubmatch(m)[1]; alt != "" {
+			return "[이미지: " + alt + "]"
+		}
+		return "[이미지]"
+	})
 	existing, err := s.Store.FindByHash(r.Context(), UserID(r), a.Hash)
 	if err != nil {
 		s.internal(w, err)
@@ -159,7 +167,11 @@ func (s *Server) createEntry(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch body.Kind {
 	case "url":
-		a, err = s.Fetcher.Fetch(r.Context(), body.URL)
+		if a, err = s.Fetcher.Fetch(r.Context(), body.URL); err == nil {
+			// The hash stays the one of the page as fetched, so the same link is found again.
+			a.Text = s.storeRemoteImages(r, a.Text, a.URL)
+			a.Runes = utf8.RuneCountInString(a.Text)
+		}
 	case "text":
 		a, err = source.FromText(body.Title, body.Text)
 	default:
@@ -204,6 +216,10 @@ func (s *Server) createPDFEntry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cat = &id
+	}
+	if existing, err := s.Store.FindByHash(r.Context(), UserID(r), a.Hash); err == nil && existing == 0 {
+		a.Text = s.withPDFImages(r, data, a)
+		a.Runes = utf8.RuneCountInString(a.Text)
 	}
 	// Files are named by content hash, so the same PDF is stored once for everyone. Saving the file
 	// and recording it happen under fileMu, as does deleting, so a delete cannot remove a file

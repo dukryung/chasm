@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -29,6 +31,9 @@ type Request struct {
 	// PDF, if set, is a file the model reads itself (figures and tables included).
 	// The prompt refers to it as ./source.pdf.
 	PDF string
+	// Images are pictures the text refers to: name in the work folder (e.g. img-12.png) → file.
+	// The model may read these and nothing else.
+	Images map[string]string
 }
 
 // Result is the answer and what it cost.
@@ -130,17 +135,32 @@ func (c *CLI) Run(ctx context.Context, req Request) (*Result, error) {
 		"--strict-mcp-config",
 		"--setting-sources", "", // no user/project settings, hooks or CLAUDE.md
 	}
+	files := map[string]string{}
 	if req.PDF != "" {
-		data, err := os.ReadFile(req.PDF)
-		if err != nil {
-			return nil, err
+		files["source.pdf"] = req.PDF
+	}
+	for name, path := range req.Images {
+		if !safeName.MatchString(name) || name == "source.pdf" {
+			return nil, fmt.Errorf("이미지 이름이 잘못됐습니다: %q", name)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "source.pdf"), data, 0o600); err != nil {
-			return nil, err
+		files[name] = path
+	}
+	if len(files) > 0 {
+		allowed := make([]string, 0, len(files))
+		for name, path := range files {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+				return nil, err
+			}
+			allowed = append(allowed, "Read(./"+name+")")
 		}
-		// Read only that file: an unscoped Read would reach any path on this machine, and the
+		sort.Strings(allowed)
+		// Read only those files: an unscoped Read would reach any path on this machine, and the
 		// article is untrusted text (prompt injection). dontAsk refuses everything not allowed.
-		args = append(args, "--tools", "Read", "--allowedTools", "Read(./source.pdf)")
+		args = append(args, "--tools", "Read", "--allowedTools", strings.Join(allowed, ","))
 	} else {
 		args = append(args, "--tools", "")
 	}
@@ -235,3 +255,6 @@ func (f *Fake) Run(ctx context.Context, req Request) (*Result, error) {
 	}
 	return &Result{Output: b, Model: "fake", Effort: or(req.Effort, "high"), InputTokens: len(req.Prompt) / 3, OutputTokens: len(b) / 3}, nil
 }
+
+// safeName is a file name the model may be given: no folders, no option-like or hidden names.
+var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,40}\.(png|jpg|gif|webp)$`)

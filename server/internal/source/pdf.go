@@ -84,8 +84,10 @@ func parsePDF(data []byte, filename string) (a *Article, err error) {
 	if pages > MaxPDFPages {
 		return nil, fmt.Errorf("PDF 가 %d쪽입니다 (%d쪽까지)", pages, MaxPDFPages)
 	}
-	text := popplerText(data)
+	pageTexts := popplerPages(data)
+	text := normalize(strings.Join(pageTexts, "\n\n"))
 	if text == "" {
+		pageTexts = nil
 		if tr, err := r.GetPlainText(); err == nil {
 			if b, err := io.ReadAll(io.LimitReader(tr, 8<<20)); err == nil {
 				text = normalize(rejoinGlyphs(validTail(b)))
@@ -101,39 +103,56 @@ func parsePDF(data []byte, filename string) (a *Article, err error) {
 	}
 	sum := sha256.Sum256(data)
 	return &Article{Title: clip(title, 200), Text: text, Pages: pages, Runes: utf8.RuneCountInString(text),
-		Hash: hex.EncodeToString(sum[:])}, nil
+		Hash: hex.EncodeToString(sum[:]), PageTexts: pageTexts}, nil
 }
 
 // popplerText runs pdftotext on the file; "" when it is not installed or fails.
-func popplerText(data []byte) string {
+func popplerText(data []byte) string { return normalize(strings.Join(popplerPages(data), "\n\n")) }
+
+// tempPDF writes data to a private temp file; the caller removes it.
+func tempPDF(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "chasm-*.pdf")
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), f.Close()
+}
+
+// popplerPages runs pdftotext on the file and returns each page's text; nil when pdftotext is not
+// installed or fails.
+func popplerPages(data []byte) []string {
 	if PDFToText == "" {
-		return ""
+		return nil
 	}
 	bin, err := exec.LookPath(PDFToText)
 	if err != nil {
-		return ""
+		return nil
 	}
-	f, err := os.CreateTemp("", "chasm-*.pdf")
+	name, err := tempPDF(data)
 	if err != nil {
-		return ""
+		return nil
 	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return ""
-	}
-	f.Close()
+	defer os.Remove(name)
 	// Half the overall limit, so the built-in parser still has time when pdftotext stalls.
 	ctx, cancel := context.WithTimeout(context.Background(), PDFTimeout/2)
 	defer cancel()
 	var out bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, "-enc", "UTF-8", "-q", f.Name(), "-")
+	cmd := exec.CommandContext(ctx, bin, "-enc", "UTF-8", "-q", name, "-")
 	cmd.Stdout = &limited{w: &out, n: 8 << 20}
 	if err := cmd.Run(); err != nil {
-		return ""
+		return nil
 	}
-	// Pages are separated by form feeds: make them paragraph breaks.
-	return normalize(strings.ReplaceAll(validTail(out.Bytes()), "\f", "\n\n"))
+	// Pages end with a form feed.
+	pages := strings.Split(strings.TrimSuffix(validTail(out.Bytes()), "\f"), "\f")
+	for i, p := range pages {
+		pages[i] = normalize(p)
+	}
+	return pages
 }
 
 // validTail is the text with invalid UTF-8 dropped: the size cap can cut the last character in

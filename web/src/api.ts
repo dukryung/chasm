@@ -76,6 +76,8 @@ type Created = { id: number; existing_entry_id: number };
 
 // ---- feedback ----
 
+export type StoredImage = { id: number; mime: string; width: number; height: number; bytes: number };
+
 export type Stage = "A" | "B";
 
 export type Point = { point: string; source_quote?: string; my_quote?: string; verified?: boolean };
@@ -281,6 +283,20 @@ export const api = {
       "GET",
       `/api/patterns/${encodeURIComponent(key)}/findings${category ? `?category=${category}` : ""}`,
     ),
+  /** A picture file (chosen, dropped or pasted) stored for the user. */
+  uploadImage: async (file: Blob) => {
+    const form = new FormData();
+    form.append("file", file, "image");
+    const res = await fetch("/api/images", { method: "POST", body: form, credentials: "same-origin" });
+    return parse<StoredImage>(res);
+  },
+  /** A picture that came with pasted web content: its address or a data: URL. */
+  fetchImage: (url: string) => request<StoredImage>("POST", "/api/images/fetch", { url }),
+  /** A page of the entry's PDF as a picture (for charts drawn as vectors). */
+  pageImage: (id: number, page: number) =>
+    request<StoredImage>("POST", `/api/entries/${id}/page-image`, { page }),
+  updateSource: (id: number, text: string) =>
+    request<{ ok: true }>("PUT", `/api/entries/${id}/source`, { text }),
   addPattern: (name: string, description: string) =>
     request<PatternStat>("POST", "/api/patterns", { name, description }),
 };

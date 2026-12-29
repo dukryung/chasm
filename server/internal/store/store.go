@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dukryung/chasm/server/internal/source"
 )
@@ -490,4 +491,27 @@ func splitFilled(s string) []string {
 		return []string{}
 	}
 	return strings.Split(s, ",")
+}
+
+// MaxSourceRunes bounds an edited source text.
+const MaxSourceRunes = 1_000_000
+
+// UpdateSource replaces the source text shown beside an entry (the user edits it like a post,
+// adding pictures). The file and the hash used to find the same source again stay as they were.
+func (s *Store) UpdateSource(ctx context.Context, uid, entryID int64, text string) error {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == "" || utf8.RuneCountInString(text) > MaxSourceRunes || !utf8.ValidString(text) {
+		return ErrInvalid
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE user_id = ? AND id =
+		(SELECT source_id FROM entries WHERE id = ? AND user_id = ?)`, text, uid, entryID, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE entries SET updated_at = ? WHERE id = ? AND user_id = ?`,
+		time.Now().UTC().Format("2006-01-02T15:04:05Z"), entryID, uid)
+	return err
 }

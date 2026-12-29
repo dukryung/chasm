@@ -18,6 +18,7 @@ import (
 
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
@@ -32,6 +33,8 @@ type Server struct {
 	Feedback *feedback.Service
 	// Review answers findings and keeps the pattern dictionary (M3); nil turns it off (404).
 	Review *review.Service
+	// Images keeps the pictures in source texts and the user's writing; nil turns them off (404).
+	Images *images.Service
 	// Plan makes the practice plan across all entries; nil turns it off (404).
 	Plan    *plan.Service
 	DataDir string // uploaded PDFs live under DataDir/files
@@ -57,6 +60,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/me", s.requireUser(http.HandlerFunc(s.me)))
 	s.routeEntries(mux)
 	s.routeReview(mux)
+	s.routeImages(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "없는 API 입니다")
 	})
@@ -114,7 +118,7 @@ func (s *Server) guardOrigin(next http.Handler) http.Handler {
 			if r.Method == http.MethodDelete && r.ContentLength <= 0 {
 				ct = "application/json"
 			}
-			upload := ct == "multipart/form-data" && r.URL.Path == "/api/entries/pdf"
+			upload := ct == "multipart/form-data" && (r.URL.Path == "/api/entries/pdf" || r.URL.Path == "/api/images")
 			if ct != "application/json" && !upload {
 				writeError(w, http.StatusUnsupportedMediaType, "JSON 으로 보내야 합니다")
 				return

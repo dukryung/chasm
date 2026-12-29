@@ -20,6 +20,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/auth"
 	"github.com/dukryung/chasm/server/internal/db"
 	"github.com/dukryung/chasm/server/internal/feedback"
+	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
@@ -64,7 +65,8 @@ func newApp(t *testing.T) *app {
 	}
 	t.Cleanup(pl.Close)
 	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data,
-		Feedback: fb, Review: rv, Plan: pl}).Handler())
+		Feedback: fb, Review: rv, Plan: pl,
+		Images: &images.Service{DB: conn, DataDir: data, Fetcher: &source.Fetcher{AllowPrivate: true}}}).Handler())
 	t.Cleanup(ts.Close)
 	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, plan: pl, ai: fake}
 	if code := ap.do("POST", "/api/login", map[string]string{"username": "owner", "password": "correct horse"}, nil); code != 200 {
