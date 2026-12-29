@@ -366,6 +366,19 @@ func Normalize(s string) string { return normalize(s) }
 
 func normalize(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	// Control characters (pdftotext writes NUL for glyphs it cannot map) are invisible on screen but
+	// break searching and quoting: a tab becomes a space, the rest go.
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t' || r == '\v' || r == '\f': // separators: words must not run together
+			return ' '
+		case r < 0x20 || r == 0x7f:
+			return -1
+		}
+		return r
+	}, s)
 	var paras []string
 	for _, p := range strings.Split(s, "\n\n") {
 		var lines []string

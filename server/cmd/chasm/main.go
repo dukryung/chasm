@@ -2,8 +2,8 @@
 //
 //	chasm serve          API + built web app on CHASM_ADDR (default 127.0.0.1:8080)
 //	chasm set-password   set the login ID and password (password asked twice, no echo)
-//	chasm reextract      extract the text (and pictures) of every stored PDF again; sources that
-//	                     already hold pictures are kept as they are
+//	chasm reextract      extract the text (and pictures) of every stored PDF again; sources the
+//	                     user edited are kept as they are
 //
 // Settings come from the environment: CHASM_ADDR, CHASM_DATA (default data: database and
 // uploaded PDFs), CHASM_DB (default $CHASM_DATA/chasm.db),
@@ -121,11 +121,6 @@ func reextract() error {
 	changed := 0
 	imgs := &images.Service{DB: store.DB, DataDir: dataDir()}
 	for _, s := range all {
-		if len(images.Refs(s.text)) > 0 {
-			// Already has pictures, perhaps placed or edited by the user: keep it.
-			fmt.Printf("건너뜀 %q: 이미 그림이 들어 있음\n", s.title)
-			continue
-		}
 		data, err := os.ReadFile(filepath.Join(dataDir(), s.path))
 		if err != nil {
 			fmt.Printf("건너뜀 %q: 파일을 읽지 못함 (%v)\n", s.title, err)
@@ -138,7 +133,13 @@ func reextract() error {
 		}
 		text, err := imgs.PlacePDF(ctx, s.uid, data, a)
 		if err != nil {
-			fmt.Printf("%q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
+			fmt.Printf("건너뜀 %q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
+			continue
+		}
+		if images.LosesPictures(s.text, text) {
+			// e.g. poppler is not on PATH here: the pictures placed at upload would be lost.
+			fmt.Printf("건너뜀 %q: 다시 뽑으면 그림이 줄어듦 (pdfimages·pdftotext 가 PATH 에 있는지 확인)\n", s.title)
+			continue
 		}
 		a.Text = text
 		if a.Text == s.text || a.Text == "" {

@@ -50,3 +50,13 @@ func TestForAI(t *testing.T) {
 		t.Errorf("no pictures: %v %q", files, note)
 	}
 }
+
+func TestLosesPictures(t *testing.T) {
+	old := "글\n\n" + Token(1, "a") + "\n\n" + Token(2, "b")
+	if !LosesPictures(old, "글") || !LosesPictures(old, "글\n\n"+Token(1, "a")) {
+		t.Error("dropped pictures not noticed")
+	}
+	if LosesPictures(old, "새 글\n\n"+Token(2, "b")+"\n\n"+Token(1, "x")+"\n\n"+Token(3, "")) || LosesPictures("글", "글") {
+		t.Error("kept pictures reported as lost")
+	}
+}
