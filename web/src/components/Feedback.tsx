@@ -178,7 +178,7 @@ function Meta({ fb }: { fb: Feedback<unknown> }) {
 
 /** A run in progress, failed, or not started yet. */
 /** B is now the one feedback; A only exists on entries written the old way. */
-const stageName = (stage: Stage) => (stage === "B" ? "피드백" : `피드백 ${stage}`);
+export const stageName = (stage: Stage) => (stage === "B" ? "피드백" : `피드백 ${stage}`);
 
 export function FeedbackPending({
   stage,

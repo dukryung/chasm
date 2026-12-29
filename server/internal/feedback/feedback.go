@@ -1,5 +1,5 @@
-// Package feedback runs the AI coach: feedback A (after ① my purpose and ② the author's intent),
-// feedback B (after ③, the closing feedback) and the
+// Package feedback runs the AI coach: the feedback (stage B, after ① my purpose and ② my thoughts —
+// the field key is still "reflection"; old entries may also have feedback A and the author's intent) and the
 // category suggestion. A run takes a minute or two, so it is a background job whose state lives
 // in the feedbacks table; the page polls it.
 package feedback
@@ -96,14 +96,14 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 	}
 	if stage == "A" {
 		// ② and feedback A were folded into the one feedback (B); old A answers stay readable.
-		return 0, fmt.Errorf("%w: 피드백 A 는 더 이상 받지 않습니다. ③ 을 쓰고 피드백을 받으세요", ErrNotReady)
+		return 0, fmt.Errorf("%w: 피드백 A 는 더 이상 받지 않습니다. ② 나의 생각을 쓰고 피드백을 받으세요", ErrNotReady)
 	}
 	texts := map[string]string{}
 	for _, f := range store.Fields {
 		texts[f] = strings.TrimSpace(e.Texts[f].Body)
 	}
 	if texts["purpose"] == "" || texts["reflection"] == "" {
-		return 0, fmt.Errorf("%w: ① 나의 목적과 ③ 나의 생각을 먼저 써 주세요", ErrNotReady)
+		return 0, fmt.Errorf("%w: ① 나의 목적과 ② 나의 생각을 먼저 써 주세요", ErrNotReady)
 	}
 	// An entry written the old way may have ② and a feedback A: they still go in as context.
 	var aSummary string
@@ -521,7 +521,7 @@ func summarizeA(raw json.RawMessage) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "글의 의도(AI): %s\n②(내가 읽은 의도)와 글의 일치: %s\n①(나의 목적)의 적합성: %s", a.AuthorIntent, a.Reading.Match, a.Purpose.Fit)
+	fmt.Fprintf(&b, "글의 의도(AI): %s\n예전에 쓴 화자의 의도와 글의 일치: %s\n①(나의 목적)의 적합성: %s", a.AuthorIntent, a.Reading.Match, a.Purpose.Fit)
 	if a.Purpose.Problem != "" {
 		fmt.Fprintf(&b, " — %s", a.Purpose.Problem)
 	}
@@ -529,7 +529,7 @@ func summarizeA(raw json.RawMessage) string {
 		fmt.Fprintf(&b, "\n지적: %s — %s", f.Pattern, f.Explanation)
 	}
 	if a.NextFocus != "" {
-		fmt.Fprintf(&b, "\n③ 전에 생각해 볼 질문: %s", a.NextFocus)
+		fmt.Fprintf(&b, "\n생각을 정리하기 전에 볼 질문: %s", a.NextFocus)
 	}
 	return b.String()
 }
