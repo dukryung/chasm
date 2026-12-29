@@ -85,7 +85,11 @@ export function useFeedback(entryId: number, waitSuggestion: boolean) {
   return { state, error, reload: start, request };
 }
 
-const FIELD_LABEL: Record<Field, string> = { purpose: "①", intent: "②", reflection: "③" };
+const FIELD_LABEL: Record<Field, string> = {
+  purpose: "①",
+  intent: "화자의 의도",
+  reflection: "②",
+};
 const MATCH: Record<string, string> = {
   close: "글의 의도와 거의 같음",
   partial: "글의 의도와 일부만 같음",
@@ -173,6 +177,9 @@ function Meta({ fb }: { fb: Feedback<unknown> }) {
 }
 
 /** A run in progress, failed, or not started yet. */
+/** B is now the one feedback; A only exists on entries written the old way. */
+const stageName = (stage: Stage) => (stage === "B" ? "피드백" : `피드백 ${stage}`);
+
 export function FeedbackPending({
   stage,
   fb,
@@ -207,7 +214,7 @@ export function FeedbackPending({
         <span className="pulse" aria-hidden="true" />
         <div>
           <div style={{ fontSize: 14, fontWeight: 500 }}>
-            피드백 {stage} 를 만드는 중… <span style={{ color: "var(--muted)" }}>{secs}초</span>
+            {stageName(stage)} 를 만드는 중… <span style={{ color: "var(--muted)" }}>{secs}초</span>
           </div>
           <div style={{ marginTop: 2, fontSize: 13, color: "var(--muted)" }}>
             AI 가 원문을 읽고 내 글과 비교하고 있어요. 보통 1~3분 걸리고, 다른 화면에 가도 계속
@@ -223,7 +230,7 @@ export function FeedbackPending({
       style={{ padding: "18px 20px", display: "flex", alignItems: "center", gap: 16 }}
     >
       <div style={{ flex: 1 }}>
-        <div style={{ fontSize: 14, fontWeight: 500 }}>피드백 {stage}</div>
+        <div style={{ fontSize: 14, fontWeight: 500 }}>{stageName(stage)}</div>
         <div
           style={{
             marginTop: 2,
@@ -237,7 +244,7 @@ export function FeedbackPending({
         </div>
       </div>
       <button className="btn btn-primary" disabled={!ready || busy} onClick={onRequest}>
-        {fb?.status === "failed" ? "다시 시도" : `피드백 ${stage} 받기`}
+        {fb?.status === "failed" ? "다시 시도" : `${stageName(stage)} 받기`}
       </button>
     </div>
   );
@@ -376,6 +383,33 @@ export function FindingCard({ finding: f }: { finding: Finding }) {
         <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--muted)" }}>
           고쳐 보기: {f.suggestion}
         </p>
+      )}
+      {f.fix && (f.fix.method || f.fix.drill) && (
+        <div
+          aria-label="고치는 방법"
+          style={{
+            marginTop: 10,
+            padding: "10px 12px",
+            borderLeft: "2px solid var(--blue)",
+            background: "var(--surface-2)",
+            borderRadius: 4,
+            fontSize: 13,
+            lineHeight: 1.65,
+          }}
+        >
+          {f.fix.method && (
+            <div>
+              <span style={{ color: "var(--blue)", fontWeight: 600 }}>고치는 방법 · </span>
+              {f.fix.method}
+            </div>
+          )}
+          {f.fix.drill && (
+            <div style={{ marginTop: f.fix.method ? 6 : 0 }}>
+              <span style={{ color: "var(--blue)", fontWeight: 600 }}>지금 해 보기 · </span>
+              {f.fix.drill}
+            </div>
+          )}
+        </div>
       )}
 
       {status === "proposed" && !writing && (
@@ -520,20 +554,21 @@ export function FeedbackAView({
   fb: Feedback<ResultA>;
   stale: string;
   busy: boolean;
-  onRerun: () => void;
+  /** Absent: read-only (feedback A is no longer asked for). */
+  onRerun?: () => void;
 }) {
   const r = fb.result;
   if (!r) return null;
   return (
     <Card label="피드백 A" title="내 읽기와 글의 의도 사이">
-      {stale && <Stale fields={stale} onRerun={onRerun} busy={busy} />}
+      {stale && onRerun && <Stale fields={stale} onRerun={onRerun} busy={busy} />}
       <Block title="글이 말하는 것 · AI">
         {r.author_intent}
         {r.author_quotes.map((q, i) => (
           <Quote key={i}>{q}</Quote>
         ))}
       </Block>
-      <Block title={`내가 읽은 의도 ② — ${MATCH[r.reading.match] ?? r.reading.match}`}>
+      <Block title={`내가 읽은 의도 — ${MATCH[r.reading.match] ?? r.reading.match}`}>
         {r.reading.missed.length === 0 &&
           r.reading.added.length === 0 &&
           "크게 놓치거나 덧붙인 점은 없어요."}
@@ -566,7 +601,7 @@ export function FeedbackAView({
       </Block>
       <Findings findings={fb.findings} />
       {r.next_focus && (
-        <Block title="③ 을 쓰기 전에" tone="var(--blue)">
+        <Block title="나의 생각을 쓰기 전에" tone="var(--blue)">
           {r.next_focus}
         </Block>
       )}
@@ -591,8 +626,24 @@ export function FeedbackBView({
   const r = fb.result;
   if (!r) return null;
   return (
-    <Card label="피드백 B" title="생각의 흐름과 다음 연습">
+    <Card label="피드백" title="생각의 흐름과 더 정확하고 빠르게 추론하는 연습">
       {stale && <Stale fields={stale} onRerun={onRerun} busy={busy} />}
+      {r.purpose?.fit && (
+        <Block title={`나의 목적 ① — ${FIT[r.purpose.fit] ?? r.purpose.fit}`}>
+          <div>
+            <span style={{ color: r.purpose.valid ? "var(--green)" : "var(--red)" }}>
+              {r.purpose.valid ? "타당해요" : "다시 볼 필요가 있어요"} ·{" "}
+            </span>
+            {r.purpose.reasoning}
+          </div>
+          {r.purpose.problem && <div style={{ marginTop: 8 }}>문제: {r.purpose.problem}</div>}
+          {r.purpose.suggestion && (
+            <div style={{ marginTop: 8, color: "var(--fg)" }}>
+              고쳐 보기: {r.purpose.suggestion}
+            </div>
+          )}
+        </Block>
+      )}
       <Unconscious steps={r.unconscious ?? []} />
       {r.claims.length > 0 ? (
         <>
@@ -643,14 +694,14 @@ export function FeedbackBView({
         </Block>
       )}
       {r.drift.length > 0 && (
-        <Block title="①② 와 어긋나는 곳">
+        <Block title="① 과 어긋나는 곳">
           {r.drift.map((d, i) => (
             <div key={i} style={{ marginTop: i ? 10 : 0 }}>
               {d.point}
               <Quote mine>
                 {FIELD_LABEL[d.earlier_field]} {d.earlier_quote}
               </Quote>
-              <Quote mine>③ {d.my_quote}</Quote>
+              <Quote mine>② {d.my_quote}</Quote>
             </div>
           ))}
         </Block>

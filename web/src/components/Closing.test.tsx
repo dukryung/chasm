@@ -59,7 +59,7 @@ test("closing feedback: unconscious steps in order, weak and strong points, prac
   const steps = within(flow).getAllByRole("listitem");
   expect(steps[0]).toHaveTextContent("결론을 정하고 읽기 시작했어요");
   expect(steps[0]).toHaveTextContent("① 나의 목적 · 「근거를 모으려고」");
-  expect(steps[1]).toHaveTextContent("③ 나의 생각");
+  expect(steps[1]).toHaveTextContent("② 나의 생각");
   expect(screen.getByRole("region", { name: "부족한 점" })).toHaveTextContent(
     "기준을 밝히지 않았어요",
   );

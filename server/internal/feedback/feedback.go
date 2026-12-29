@@ -94,25 +94,22 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 	if err != nil {
 		return 0, err
 	}
+	if stage == "A" {
+		// ② and feedback A were folded into the one feedback (B); old A answers stay readable.
+		return 0, fmt.Errorf("%w: 피드백 A 는 더 이상 받지 않습니다. ③ 을 쓰고 피드백을 받으세요", ErrNotReady)
+	}
 	texts := map[string]string{}
 	for _, f := range store.Fields {
 		texts[f] = strings.TrimSpace(e.Texts[f].Body)
 	}
-	if texts["intent"] == "" || texts["purpose"] == "" {
-		return 0, fmt.Errorf("%w: ① 나의 목적과 ② 화자의 의도를 먼저 써 주세요", ErrNotReady)
+	if texts["purpose"] == "" || texts["reflection"] == "" {
+		return 0, fmt.Errorf("%w: ① 나의 목적과 ③ 나의 생각을 먼저 써 주세요", ErrNotReady)
 	}
+	// An entry written the old way may have ② and a feedback A: they still go in as context.
 	var aSummary string
-	if stage == "B" {
-		if texts["reflection"] == "" {
-			return 0, fmt.Errorf("%w: ③ 나의 생각을 먼저 써 주세요", ErrNotReady)
-		}
-		a, err := s.latest(ctx, uid, entryID, "A", true)
-		if err != nil {
-			return 0, err
-		}
-		if a == nil {
-			return 0, fmt.Errorf("%w: 피드백 A 를 먼저 받아 주세요", ErrNotReady)
-		}
+	if a, err := s.latest(ctx, uid, entryID, "A", true); err != nil {
+		return 0, err
+	} else if a != nil {
 		aSummary = summarizeA(a.Result)
 	}
 
@@ -269,9 +266,10 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 			verified = *f.SourceVerified
 		}
 		res, err := tx.Exec(`INSERT INTO findings(entry_id, feedback_id, pattern_id, quote_user, quote_source,
-			explanation, suggestion, confidence, field, question, source_verified) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+			explanation, suggestion, confidence, field, question, source_verified, fix_method, fix_drill)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			j.entry.ID, j.id, pid, f.MyQuote, nullIfEmpty(f.SourceQuote), f.Explanation, nullIfEmpty(f.Suggestion),
-			f.Confidence, f.Field, nullIfEmpty(f.Question), verified)
+			f.Confidence, f.Field, nullIfEmpty(f.Question), verified, f.Fix.Method, f.Fix.Drill)
 		if err != nil {
 			return err
 		}
@@ -323,6 +321,7 @@ type FindingRow struct {
 	Confidence     float64 `json:"confidence"`
 	Status         string  `json:"status"`
 	Note           string  `json:"note"` // the user's rebuttal
+	Fix            Fix     `json:"fix"`  // how to fix it (empty for findings before fixes were asked)
 	// Earlier entries where the user accepted this pattern.
 	Recurrence *review.Recurrence `json:"recurrence,omitempty"`
 }
@@ -412,7 +411,7 @@ func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, 
 	f.Findings = []FindingRow{}
 	rows, err := s.DB.QueryContext(ctx, `SELECT f.id, p.key, p.name, COALESCE(f.field, ''), f.quote_user,
 		COALESCE(f.quote_source, ''), f.source_verified, f.explanation, COALESCE(f.question, ''), COALESCE(f.suggestion, ''),
-		COALESCE(f.confidence, 0), f.status, COALESCE(f.user_note, '')
+		COALESCE(f.confidence, 0), f.status, COALESCE(f.user_note, ''), f.fix_method, f.fix_drill
 		FROM findings f JOIN patterns p ON p.id = f.pattern_id JOIN entries e ON e.id = f.entry_id
 		WHERE f.feedback_id = ? AND e.user_id = ? ORDER BY f.id`, f.ID, uid)
 	if err != nil {
@@ -423,7 +422,7 @@ func (s *Service) latest(ctx context.Context, uid, entryID int64, stage string, 
 		var r FindingRow
 		var verified sql.NullBool
 		if err := rows.Scan(&r.ID, &r.Pattern, &r.PatternName, &r.Field, &r.QuoteUser, &r.QuoteSource, &verified,
-			&r.Explanation, &r.Question, &r.Suggestion, &r.Confidence, &r.Status, &r.Note); err != nil {
+			&r.Explanation, &r.Question, &r.Suggestion, &r.Confidence, &r.Status, &r.Note, &r.Fix.Method, &r.Fix.Drill); err != nil {
 			return nil, err
 		}
 		if verified.Valid {

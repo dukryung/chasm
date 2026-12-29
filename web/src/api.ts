@@ -103,6 +103,8 @@ export type ResultA = {
 };
 
 export type ResultB = {
+  /** ① checked against the text (feedbacks made while feedback A existed have none). */
+  purpose?: ResultA["purpose"];
   summary: string;
   claims: { claim: string; my_quote: string; evidence: string[]; hidden_premises: string[] }[];
   gaps: Point[];
@@ -138,6 +140,8 @@ export type Finding = {
   status: FindingStatus;
   note: string;
   recurrence?: { before: number; before_in_category: number; category?: string };
+  /** How to fix it: a reasoning technique and a drill on this text (older findings have none). */
+  fix?: { method: string; drill: string };
 };
 
 export type FindingStatus = "proposed" | "accepted" | "rejected";

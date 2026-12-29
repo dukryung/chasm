@@ -17,8 +17,16 @@ type Finding struct {
 	Question    string  `json:"question"`
 	Suggestion  string  `json:"suggestion"`
 	Confidence  float64 `json:"confidence"`
+	// How to fix this pattern so the reasoning gets more accurate and faster (B; "" in old answers).
+	Fix Fix `json:"fix"`
 	// Filled by the server.
 	SourceVerified *bool `json:"source_verified,omitempty"`
+}
+
+// Fix is a remedy for one finding: a reasoning technique and a drill to do on this very text.
+type Fix struct {
+	Method string `json:"method"` // the technique: what to check or ask, in what order
+	Drill  string `json:"drill"`  // do it now on this text: a concrete exercise with the user's own sentence
 }
 
 type Point struct {
@@ -74,6 +82,9 @@ type PastConflict struct {
 }
 
 type ResultB struct {
+	// Whether ① (the purpose set before reading) fits the text; the one feedback now judges it.
+	// Old B answers, made after feedback A, have no purpose (fit "").
+	Purpose       PurposeCheck   `json:"purpose"`
 	Summary       string         `json:"summary"`
 	Claims        []Claim        `json:"claims"`
 	Gaps          []Point        `json:"gaps"`
@@ -102,6 +113,14 @@ type Practice struct {
 	Pattern string `json:"pattern"` // the thinking pattern it works on, or ""
 }
 
+type PurposeCheck struct {
+	Fit        string `json:"fit"` // fit | partial | misfit
+	Valid      bool   `json:"valid"`
+	Reasoning  string `json:"reasoning"`
+	Problem    string `json:"problem"`
+	Suggestion string `json:"suggestion"`
+}
+
 type CategorySuggestion struct {
 	Category string `json:"category"`
 	IsNew    bool   `json:"is_new"`
@@ -126,8 +145,8 @@ func enum(vals ...string) map[string]any { return map[string]any{"type": "string
 
 var str = map[string]any{"type": "string"}
 
-func findingSchema(patterns, fields []string) map[string]any {
-	return obj(map[string]any{
+func findingSchema(patterns, fields []string, withFix bool) map[string]any {
+	props := map[string]any{
 		"pattern":      enum(patterns...),
 		"field":        enum(fields...),
 		"my_quote":     str,
@@ -136,8 +155,20 @@ func findingSchema(patterns, fields []string) map[string]any {
 		"question":     str,
 		"suggestion":   str,
 		"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1},
-	})
+	}
+	if withFix {
+		props["fix"] = obj(map[string]any{"method": str, "drill": str})
+	}
+	return obj(props)
 }
+
+var purposeSchema = obj(map[string]any{
+	"fit":        enum("fit", "partial", "misfit"),
+	"valid":      map[string]any{"type": "boolean"},
+	"reasoning":  str,
+	"problem":    str,
+	"suggestion": str,
+})
 
 func mustJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
@@ -156,20 +187,15 @@ func schemaA(patterns []string) json.RawMessage {
 			"missed": arr(obj(map[string]any{"point": str, "source_quote": str}), 4),
 			"added":  arr(obj(map[string]any{"point": str, "my_quote": str}), 4),
 		}),
-		"purpose": obj(map[string]any{
-			"fit":        enum("fit", "partial", "misfit"),
-			"valid":      map[string]any{"type": "boolean"},
-			"reasoning":  str,
-			"problem":    str,
-			"suggestion": str,
-		}),
-		"findings":   arr(findingSchema(patterns, []string{"intent", "purpose"}), 4),
+		"purpose":    purposeSchema,
+		"findings":   arr(findingSchema(patterns, []string{"intent", "purpose"}, false), 4),
 		"next_focus": str,
 	}))
 }
 
 func schemaB(patterns []string) json.RawMessage {
 	return mustJSON(obj(map[string]any{
+		"purpose": purposeSchema,
 		"summary": str,
 		"claims": arr(obj(map[string]any{
 			"claim": str, "my_quote": str, "evidence": arr(str, 5), "hidden_premises": arr(str, 4),
@@ -181,7 +207,7 @@ func schemaB(patterns []string) json.RawMessage {
 		"past_conflicts": arr(obj(map[string]any{
 			"entry_id": map[string]any{"type": "integer"}, "earlier_quote": str, "my_quote": str, "question": str,
 		}), 3),
-		"findings": arr(findingSchema(patterns, []string{"reflection", "intent", "purpose"}), 4),
+		"findings": arr(findingSchema(patterns, []string{"reflection", "intent", "purpose"}, true), 4),
 		"unconscious": arr(obj(map[string]any{
 			"field": enum("purpose", "intent", "reflection"), "my_quote": str, "thought": str,
 		}), 5),

@@ -9,8 +9,8 @@ import { api, type Field, type ResultB } from "../api";
 
 const STEP_FIELD: Record<Field, string> = {
   purpose: "① 나의 목적",
-  intent: "② 화자의 의도",
-  reflection: "③ 나의 생각",
+  intent: "화자의 의도 (예전)",
+  reflection: "② 나의 생각",
 };
 
 export function Unconscious({ steps }: { steps: NonNullable<ResultB["unconscious"]> }) {
