@@ -372,7 +372,7 @@ func normalize(s string) string {
 		switch {
 		case r == '\n':
 			return r
-		case r == '\t':
+		case r == '\t' || r == '\v' || r == '\f': // separators: words must not run together
 			return ' '
 		case r < 0x20 || r == 0x7f:
 			return -1

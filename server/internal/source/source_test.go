@@ -219,7 +219,7 @@ func TestExtractKeepsPicturesOutOfTheHash(t *testing.T) {
 }
 
 func TestNormalizeDropsControlCharacters(t *testing.T) {
-	if got := normalize("가\x00나\t다\x07\n\n라\x7f"); got != "가나 다\n\n라" {
+	if got := normalize("가\x00나\t다\x07\n\n라\x7f\v마\f바"); got != "가나 다\n\n라 마 바" {
 		t.Errorf("got %q", got)
 	}
 }

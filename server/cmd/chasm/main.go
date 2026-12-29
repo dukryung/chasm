@@ -133,7 +133,13 @@ func reextract() error {
 		}
 		text, err := imgs.PlacePDF(ctx, s.uid, data, a)
 		if err != nil {
-			fmt.Printf("%q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
+			fmt.Printf("건너뜀 %q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
+			continue
+		}
+		if images.LosesPictures(s.text, text) {
+			// e.g. poppler is not on PATH here: the pictures placed at upload would be lost.
+			fmt.Printf("건너뜀 %q: 다시 뽑으면 그림이 줄어듦 (pdfimages·pdftotext 가 PATH 에 있는지 확인)\n", s.title)
+			continue
 		}
 		a.Text = text
 		if a.Text == s.text || a.Text == "" {

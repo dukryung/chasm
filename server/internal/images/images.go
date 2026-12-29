@@ -302,3 +302,17 @@ func (s *Service) PlacePDF(ctx context.Context, uid int64, data []byte, a *sourc
 	}
 	return source.Normalize(strings.Join(parts, "\n\n")), err
 }
+
+// LosesPictures says whether replacing old with new would drop pictures old has.
+func LosesPictures(old, new string) bool {
+	have := map[int64]bool{}
+	for _, r := range Refs(new) {
+		have[r.ID] = true
+	}
+	for _, r := range Refs(old) {
+		if !have[r.ID] {
+			return true
+		}
+	}
+	return false
+}
