@@ -76,7 +76,13 @@ type Created = { id: number; existing_entry_id: number };
 
 // ---- feedback ----
 
-export type StoredImage = { id: number; mime: string; width: number; height: number; bytes: number };
+export type StoredImage = {
+  id: number;
+  mime: string;
+  width: number;
+  height: number;
+  bytes: number;
+};
 
 export type Stage = "A" | "B";
 
@@ -287,7 +293,11 @@ export const api = {
   uploadImage: async (file: Blob) => {
     const form = new FormData();
     form.append("file", file, "image");
-    const res = await fetch("/api/images", { method: "POST", body: form, credentials: "same-origin" });
+    const res = await fetch("/api/images", {
+      method: "POST",
+      body: form,
+      credentials: "same-origin",
+    });
     return parse<StoredImage>(res);
   },
   /** A picture that came with pasted web content: its address or a data: URL. */

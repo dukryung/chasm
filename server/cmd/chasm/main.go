@@ -97,7 +97,7 @@ func reextract() error {
 	}
 	defer closeDB()
 	rows, err := store.DB.QueryContext(ctx, `SELECT id, user_id, title, file_path, COALESCE(text, '')
-		FROM sources WHERE kind = 'pdf' AND file_path IS NOT NULL`)
+		FROM sources WHERE kind = 'pdf' AND file_path IS NOT NULL AND edited_at IS NULL`)
 	if err != nil {
 		return err
 	}
@@ -136,11 +136,11 @@ func reextract() error {
 			fmt.Printf("건너뜀 %q: %v\n", s.title, err)
 			continue
 		}
-		if text, err := imgs.PlacePDF(ctx, s.uid, data, a); err == nil {
-			a.Text = text
-		} else {
-			fmt.Printf("%q: 그림을 꺼내지 못함 (%v)\n", s.title, err)
+		text, err := imgs.PlacePDF(ctx, s.uid, data, a)
+		if err != nil {
+			fmt.Printf("%q: 그림을 다 꺼내지 못함 (%v)\n", s.title, err)
 		}
+		a.Text = text
 		if a.Text == s.text || a.Text == "" {
 			continue
 		}

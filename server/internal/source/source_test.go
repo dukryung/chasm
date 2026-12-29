@@ -197,3 +197,23 @@ func TestValidTailKeepsCutText(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestExtractKeepsPicturesOutOfTheHash(t *testing.T) {
+	body := strings.Repeat("<p>"+strings.Repeat("문장이 이어지는 본문입니다. ", 10)+"</p>", 3)
+	page := func(img string) []byte {
+		return []byte(`<html><head><title>t</title></head><body><article>` + body + img + body + `</article></body></html>`)
+	}
+	u, _ := url.Parse("https://ex.com/post")
+	plain, err := Extract(page(""), "text/html", u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a1, _ := Extract(page(`<p><img src="/a/Foo_(bar).jpg?sig=1" alt="그림"></p>`), "text/html", u)
+	a2, _ := Extract(page(`<p><img src="/a/Foo_(bar).jpg?sig=2" alt="그림"></p>`), "text/html", u)
+	if a1.Hash != plain.Hash || a2.Hash != plain.Hash {
+		t.Errorf("picture changed the hash")
+	}
+	if !RemoteImages.MatchString(a1.Text) || !strings.Contains(a1.Text, "Foo_%28bar%29.jpg") {
+		t.Errorf("picture line: %q", a1.Text)
+	}
+}

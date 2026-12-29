@@ -20,6 +20,14 @@ export function plainText(text: string): string {
   return text.replace(LINES, "");
 }
 
+/**
+ * The text with each picture line blanked out, same length: finding quotes and highlights uses
+ * this, so a picture's description and number neither match nor sit between two paragraphs.
+ */
+export function maskImages(text: string): string {
+  return text.replace(LINES, (m) => " ".repeat(m.length));
+}
+
 export function countRunes(text: string): number {
   return [...plainText(text)].length;
 }

@@ -34,64 +34,111 @@ type PageImage struct {
 	Data []byte
 }
 
-// ExtractPDFImages returns the pictures of a PDF in page order: photos, charts and figures that are
-// stored as images (vector drawings are not images and are not found). Masks, tiny pictures and
-// files over 10MB are left out, and at most 60 are returned. nil when pdfimages is not installed.
-func ExtractPDFImages(ctx context.Context, data []byte) ([]PageImage, error) {
+// maxPDFPixels bounds the pictures one PDF may unpack (all of them, masks included): pdfimages
+// decodes each into a file, so a PDF full of huge images would fill memory and disk.
+const (
+	maxPDFPixels    = 300_000_000
+	maxPDFAllImages = 2000
+)
+
+var ErrTooManyImages = errors.New("PDF 속 그림이 너무 많거나 커서 꺼내지 않았습니다. 필요한 쪽은 \"PDF 쪽 넣기\"로 넣으세요")
+
+// ExtractPDFImages hands the pictures of a PDF to each, one at a time in page order: photos, charts
+// and figures stored as images (vector drawings are not images and are not found). Masks, tiny
+// pictures and files over 10MB are left out, and at most 60 are handed over. It works page by page,
+// so only one page's pictures are on disk and one picture is in memory at a time. Nothing happens
+// when pdfimages is not installed.
+func ExtractPDFImages(ctx context.Context, data []byte, each func(PageImage) error) error {
 	if PDFImages == "" {
-		return nil, nil
+		return nil
 	}
 	bin, err := exec.LookPath(PDFImages)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
 	name, err := tempPDF(data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.Remove(name)
-	dir, err := os.MkdirTemp("", "chasm-img-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, pdfImagesTime)
 	defer cancel()
 
-	// -list tells which numbers are real images (not soft masks or stencils) and their page.
+	// -list tells which numbers are real images (not soft masks or stencils), their page and size.
 	var list bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, "-list", name)
 	cmd.Stdout = &limited{w: &list, n: 4 << 20}
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("pdfimages -list: %w", err)
+		return fmt.Errorf("pdfimages -list: %w", err)
 	}
-	wanted := map[int]int{} // image number → page
+	first := map[int]int{}           // page → its first image number
+	wanted := map[int]map[int]bool{} // page → numbers worth keeping
+	var pages []int
+	all, pixels := 0, 0
 	sc := bufio.NewScanner(&list)
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) < 5 || f[2] != "image" {
+		if len(f) < 5 {
 			continue
 		}
 		page, err1 := strconv.Atoi(f[0])
 		num, err2 := strconv.Atoi(f[1])
 		w, err3 := strconv.Atoi(f[3])
 		h, err4 := strconv.Atoi(f[4])
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || w < minPDFImageSide || h < minPDFImageSide {
-			continue
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			continue // the header lines
 		}
-		wanted[num] = page
+		all++
+		pixels += w * h
+		if n, ok := first[page]; !ok || num < n {
+			first[page] = num
+		}
+		if f[2] == "image" && w >= minPDFImageSide && h >= minPDFImageSide {
+			if wanted[page] == nil {
+				wanted[page] = map[int]bool{}
+				pages = append(pages, page)
+			}
+			wanted[page][num] = true
+		}
 	}
-	if len(wanted) == 0 {
-		return nil, nil
+	if len(pages) == 0 {
+		return nil
 	}
+	if all > maxPDFAllImages || pixels > maxPDFPixels {
+		return ErrTooManyImages
+	}
+	sort.Ints(pages)
+	handed := 0
+	for _, page := range pages {
+		if handed >= maxPDFImages {
+			break
+		}
+		n, err := extractPage(ctx, bin, name, page, first[page], wanted[page], maxPDFImages-handed, each)
+		handed += n
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// extractPage unpacks one page's pictures into a temp folder (removed after) and hands over the
+// wanted ones. Image numbers of a one-page run start at 0 for the page's first image.
+func extractPage(ctx context.Context, bin, pdfName string, page, first int, wanted map[int]bool, limit int,
+	each func(PageImage) error) (int, error) {
+	dir, err := os.MkdirTemp("", "chasm-img-*")
+	if err != nil {
+		return 0, err
+	}
+	defer os.RemoveAll(dir)
+	p := strconv.Itoa(page)
 	// JPEGs stay JPEG (-j), the rest become PNG.
-	cmd = exec.CommandContext(ctx, bin, "-j", "-png", name, filepath.Join(dir, "i"))
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("pdfimages: %w", err)
+	if err := exec.CommandContext(ctx, bin, "-j", "-png", "-f", p, "-l", p, pdfName, filepath.Join(dir, "i")).Run(); err != nil {
+		return 0, fmt.Errorf("pdfimages %d쪽: %w", page, err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	type found struct {
 		num  int
@@ -99,20 +146,18 @@ func ExtractPDFImages(ctx context.Context, data []byte) ([]PageImage, error) {
 	}
 	var files []found
 	for _, e := range entries {
-		// i-NNN.png / i-NNN.jpg, NNN the image number
+		// i-NNN.png / i-NNN.jpg, NNN counted from the page's first image
 		base := strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
-		num, err := strconv.Atoi(strings.TrimPrefix(base, "i-"))
-		if err != nil || !strings.HasPrefix(base, "i-") {
+		k, err := strconv.Atoi(strings.TrimPrefix(base, "i-"))
+		if err != nil || !strings.HasPrefix(base, "i-") || !wanted[first+k] {
 			continue
 		}
-		if _, ok := wanted[num]; ok {
-			files = append(files, found{num, filepath.Join(dir, e.Name())})
-		}
+		files = append(files, found{k, filepath.Join(dir, e.Name())})
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].num < files[j].num })
-	var out []PageImage
+	handed := 0
 	for _, f := range files {
-		if len(out) >= maxPDFImages {
+		if handed >= limit {
 			break
 		}
 		st, err := os.Stat(f.path)
@@ -127,9 +172,12 @@ func ExtractPDFImages(ctx context.Context, data []byte) ([]PageImage, error) {
 			cfg.Width < minPDFImageSide || cfg.Height < minPDFImageSide {
 			continue
 		}
-		out = append(out, PageImage{Page: wanted[f.num], Data: b})
+		if err := each(PageImage{Page: page, Data: b}); err != nil {
+			return handed, err
+		}
+		handed++
 	}
-	return out, nil
+	return handed, nil
 }
 
 // PDFToPPM is poppler's pdftoppm, used to turn a page into a picture (charts drawn as vectors

@@ -255,3 +255,36 @@ func TestFeedbackShowsPicturesToTheAI(t *testing.T) {
 		t.Errorf("images %v\nprompt %s", got.Images, got.Prompt[:min(400, len(got.Prompt))])
 	}
 }
+
+func TestEditingASharedSourceChangesOnlyThisEntry(t *testing.T) {
+	a := newApp(t)
+	var e1, e2, e3 struct{ ID int64 }
+	a.do("POST", "/api/entries", map[string]any{"kind": "text", "text": article}, &e1)
+	a.do("POST", "/api/entries", map[string]any{"kind": "text", "text": article}, &e2)
+	var shared int
+	a.store.DB.QueryRow(`SELECT COUNT(DISTINCT source_id) FROM entries`).Scan(&shared)
+	if shared != 1 {
+		t.Fatalf("setup: the two entries should share a source (%d)", shared)
+	}
+	if code := a.do("PUT", fmt.Sprintf("/api/entries/%d/source", e1.ID), map[string]string{"text": article + "\n\n고친 문단."}, nil); code != 200 {
+		t.Fatalf("edit: %d", code)
+	}
+	var g1, g2 storepkg.Entry
+	a.do("GET", fmt.Sprintf("/api/entries/%d", e1.ID), nil, &g1)
+	a.do("GET", fmt.Sprintf("/api/entries/%d", e2.ID), nil, &g2)
+	if !strings.HasSuffix(g1.Text, "고친 문단.") || g2.Text != article {
+		t.Errorf("edited %q / other %q", g1.Text, g2.Text)
+	}
+	// A new entry of the same text reuses the untouched source, never the edited one.
+	a.do("POST", "/api/entries", map[string]any{"kind": "text", "text": article}, &e3)
+	var g3 storepkg.Entry
+	a.do("GET", fmt.Sprintf("/api/entries/%d", e3.ID), nil, &g3)
+	if g3.Text != article {
+		t.Errorf("new entry got the edited text: %q", g3.Text)
+	}
+	var edited int
+	a.store.DB.QueryRow(`SELECT COUNT(*) FROM sources WHERE edited_at IS NOT NULL`).Scan(&edited)
+	if edited != 1 {
+		t.Errorf("edited sources: %d", edited)
+	}
+}

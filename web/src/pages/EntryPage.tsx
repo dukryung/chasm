@@ -21,7 +21,7 @@ import {
 } from "../highlight";
 import { useAutosave } from "../useAutosave";
 import { RichEditor } from "../components/RichEditor";
-import { countRunes, Figure, imageOf, RichText } from "../rich";
+import { countRunes, Figure, imageOf, maskImages, RichText } from "../rich";
 
 export function EntryPage() {
   const id = Number(useParams().id);
@@ -102,7 +102,10 @@ function Editor({
   const current = { intent: intent.value, purpose: purpose.value, reflection: reflection.value };
 
   // Highlights in the source: where the AI found the grounds for its judgements.
-  const marks = useMemo(() => collectMarks(entry.text, fbA, fbB), [entry.text, fbA, fbB]);
+  const marks = useMemo(
+    () => collectMarks(maskImages(entry.text), fbA, fbB),
+    [entry.text, fbA, fbB],
+  );
   const sourceRef = useRef<HTMLDivElement>(null);
   const [activeMark, setActiveMark] = useState("");
   const links = useMemo<HighlightLinks>(

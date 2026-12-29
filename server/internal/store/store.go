@@ -189,8 +189,9 @@ func (s *Store) CreateEntry(ctx context.Context, uid int64, n NewEntry) (int64, 
 	var sourceID int64
 	// Reuse an identical source; a link must also have the same address (mirrors and shared error
 	// templates can extract to the same text).
+	// A source the user edited belongs to its entries only.
 	err = tx.QueryRowContext(ctx, `SELECT id FROM sources WHERE user_id = ? AND sha256 = ? AND kind = ?
-		AND COALESCE(url, '') = ? ORDER BY id LIMIT 1`, uid, a.Hash, n.Kind, a.URL).Scan(&sourceID)
+		AND COALESCE(url, '') = ? AND edited_at IS NULL ORDER BY id LIMIT 1`, uid, a.Hash, n.Kind, a.URL).Scan(&sourceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		var fetched any
 		if n.Kind == "url" {
@@ -498,20 +499,51 @@ const MaxSourceRunes = 1_000_000
 
 // UpdateSource replaces the source text shown beside an entry (the user edits it like a post,
 // adding pictures). The file and the hash used to find the same source again stay as they were.
+// When other entries read the same source, this entry gets its own copy first, so only it changes.
 func (s *Store) UpdateSource(ctx context.Context, uid, entryID int64, text string) error {
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if text == "" || utf8.RuneCountInString(text) > MaxSourceRunes || !utf8.ValidString(text) {
 		return ErrInvalid
 	}
-	res, err := s.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE user_id = ? AND id =
-		(SELECT source_id FROM entries WHERE id = ? AND user_id = ?)`, text, uid, entryID, uid)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	var sourceID int64
+	err = tx.QueryRowContext(ctx, `SELECT source_id FROM entries WHERE id = ? AND user_id = ?`, entryID, uid).Scan(&sourceID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE entries SET updated_at = ? WHERE id = ? AND user_id = ?`,
-		time.Now().UTC().Format("2006-01-02T15:04:05Z"), entryID, uid)
-	return err
+	if err != nil {
+		return err
+	}
+	var readers int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries WHERE source_id = ? AND user_id = ?`,
+		sourceID, uid).Scan(&readers); err != nil {
+		return err
+	}
+	now := s.now().Format(timeFormat)
+	if readers > 1 {
+		res, err := tx.ExecContext(ctx, `INSERT INTO sources(user_id, kind, url, title, text, file_path, pages, sha256,
+			fetched_at, created_at) SELECT user_id, kind, url, title, text, file_path, pages, sha256, fetched_at, created_at
+			FROM sources WHERE id = ? AND user_id = ?`, sourceID, uid)
+		if err != nil {
+			return err
+		}
+		sourceID, _ = res.LastInsertId()
+		if _, err := tx.ExecContext(ctx, `UPDATE entries SET source_id = ? WHERE id = ? AND user_id = ?`,
+			sourceID, entryID, uid); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sources SET text = ?, edited_at = ? WHERE id = ? AND user_id = ?`,
+		text, now, sourceID, uid); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE entries SET updated_at = ? WHERE id = ? AND user_id = ?`,
+		now, entryID, uid); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

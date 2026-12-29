@@ -149,7 +149,10 @@ export function RichEditor({
     ]);
   };
 
+  const running = useRef(false);
   const run = async (label: string, at: Cursor | null, work: () => Promise<[Block[], number]>) => {
+    if (running.current) return; // one at a time: the cursor was taken before the wait
+    running.current = true;
     setBusy(label);
     setError("");
     try {
@@ -160,6 +163,7 @@ export function RichEditor({
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "그림을 넣지 못했어요.");
     } finally {
+      running.current = false;
       setBusy("");
       onBlur?.();
     }
@@ -168,6 +172,7 @@ export function RichEditor({
   const addFiles = (files: File[], at: Cursor | null) => {
     const pics = files.filter((f) => f.type.startsWith("image/"));
     if (pics.length === 0) return false;
+    if (running.current) return true;
     void run("그림 올리는 중…", at, async () => {
       const out: Block[] = [];
       let failed = 0;
@@ -188,6 +193,11 @@ export function RichEditor({
   };
 
   const onPaste = (i: number) => (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    // While pictures are being added, nothing else may move the blocks they are going between.
+    if (busy) {
+      e.preventDefault();
+      return;
+    }
     const t = e.currentTarget;
     const at = { block: i, start: t.selectionStart, end: t.selectionEnd };
     if (addFiles([...e.clipboardData.files], at)) {
@@ -221,6 +231,7 @@ export function RichEditor({
   const onDrop = (e: DragEvent) => {
     if (e.dataTransfer.files.length === 0) return;
     e.preventDefault();
+    if (busy) return;
     addFiles([...e.dataTransfer.files], cursor.current);
   };
 
@@ -281,6 +292,7 @@ export function RichEditor({
                   aria-label="그림 설명"
                   placeholder="그림 설명 (선택)"
                   value={b.alt}
+                  readOnly={busy !== ""}
                   onChange={(e) =>
                     setBlocks(blocks.map((x, k) => (k === i ? { ...b, alt: e.target.value } : x)))
                   }
@@ -289,6 +301,7 @@ export function RichEditor({
                 <button
                   type="button"
                   aria-label="그림 빼기"
+                  disabled={busy !== ""}
                   onClick={() => {
                     setBlocks(blocks.filter((_, k) => k !== i));
                     onBlur?.();

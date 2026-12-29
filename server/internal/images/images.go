@@ -281,24 +281,24 @@ func (s *Service) PlacePDF(ctx context.Context, uid int64, data []byte, a *sourc
 	if len(a.PageTexts) == 0 {
 		return a.Text, nil
 	}
-	pics, err := source.ExtractPDFImages(ctx, data)
-	if err != nil || len(pics) == 0 {
-		return a.Text, err
-	}
 	byPage := map[int][]string{}
 	placed := map[int64]bool{}
-	for _, p := range pics {
+	err := source.ExtractPDFImages(ctx, data, func(p source.PageImage) error {
 		img, err := s.Save(ctx, uid, p.Data, "")
 		if err != nil || placed[img.ID] { // the same picture on many pages is a logo or a frame
-			continue
+			return nil
 		}
 		placed[img.ID] = true
 		byPage[p.Page] = append(byPage[p.Page], Token(img.ID, fmt.Sprintf("%d쪽 그림", p.Page)))
+		return nil
+	})
+	if len(placed) == 0 {
+		return a.Text, err
 	}
 	parts := make([]string, 0, len(a.PageTexts)+len(placed))
 	for i, t := range a.PageTexts {
 		parts = append(parts, t)
 		parts = append(parts, byPage[i+1]...)
 	}
-	return source.Normalize(strings.Join(parts, "\n\n")), nil
+	return source.Normalize(strings.Join(parts, "\n\n")), err
 }

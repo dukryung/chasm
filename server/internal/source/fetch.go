@@ -202,7 +202,12 @@ func Extract(body []byte, contentType string, pageURL *url.URL) (*Article, error
 	if site == "" {
 		site = strings.TrimPrefix(pageURL.Hostname(), "www.")
 	}
-	return newArticle(title, text, pageURL.String(), site), nil
+	art := newArticle(title, text, pageURL.String(), site)
+	// The hash leaves the picture addresses out: they change (signed CDN links) while the article
+	// does not, and articles saved before pictures were kept must still be found again.
+	sum := sha256.Sum256([]byte(normalize(RemoteImages.ReplaceAllString(text, ""))))
+	art.Hash = hex.EncodeToString(sum[:])
+	return art, nil
 }
 
 // FromText wraps pasted text.
@@ -318,7 +323,8 @@ func imageURL(n *html.Node, base *url.URL) string {
 		return ""
 	}
 	u.Fragment = ""
-	return u.String()
+	// Parentheses and spaces would end the picture line early (Foo_(bar).jpg is common).
+	return strings.NewReplacer("(", "%28", ")", "%29", " ", "%20").Replace(u.String())
 }
 
 func hasBlockChild(n *html.Node) bool {

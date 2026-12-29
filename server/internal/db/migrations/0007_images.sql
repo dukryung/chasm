@@ -13,3 +13,6 @@ CREATE TABLE images (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 );
 CREATE UNIQUE INDEX images_user_hash ON images(user_id, sha256);
+
+-- 사용자가 원문을 고친 때. 고친 원문은 reextract 가 덮어쓰지 않고, 새 글이 재사용하지 않는다.
+ALTER TABLE sources ADD COLUMN edited_at TEXT;
