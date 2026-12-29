@@ -236,6 +236,7 @@ export const api = {
   login: (username: string, password: string) =>
     request<{ ok: true }>("POST", "/api/login", { username, password }),
   logout: () => request<{ ok: true }>("POST", "/api/logout", {}),
+  logoutAll: () => request<{ ok: true }>("POST", "/api/logout-all", {}),
 
   categories: () => request<Category[]>("GET", "/api/categories"),
   createCategory: (name: string) => request<Category>("POST", "/api/categories", { name }),

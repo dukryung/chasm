@@ -22,7 +22,12 @@ import (
 
 const (
 	CookieName = "chasm_session"
-	SessionTTL = 30 * 24 * time.Hour
+	// A session ends after SessionIdle without use, and SessionMax after login however much it is
+	// used: a phone left logged in (or lost) does not stay a way in for long.
+	SessionIdle = 7 * 24 * time.Hour
+	SessionMax  = 30 * 24 * time.Hour
+	// touchEvery limits how often using a session writes its new idle deadline.
+	touchEvery = time.Hour
 	MinPassLen = 8
 )
 
@@ -164,7 +169,8 @@ func (s *Store) HasUser(ctx context.Context) (bool, error) {
 	return n > 0, err
 }
 
-// Login checks the ID and password and returns a new session token for the cookie.
+// Login checks the ID and password and returns a new session token for the cookie, and when the
+// cookie should expire (SessionMax; the server also ends the session after SessionIdle unused).
 // A wrong ID and a wrong password give the same error.
 func (s *Store) Login(ctx context.Context, username, password string) (token string, expires time.Time, err error) {
 	if has, err := s.HasUser(ctx); err != nil {
@@ -194,29 +200,51 @@ func (s *Store) Login(ctx context.Context, username, password string) (token str
 		return "", time.Time{}, err
 	}
 	token = base64.RawURLEncoding.EncodeToString(raw)
-	expires = s.now().Add(SessionTTL)
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ?`, s.now().Format(timeFormat)); err != nil {
+	now := s.now()
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at <= ? OR created_at <= ?`,
+		now.Format(timeFormat), now.Add(-SessionMax).Format(timeFormat)); err != nil {
 		return "", time.Time{}, err
 	}
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(user_id, token_hash, expires_at) VALUES (?, ?, ?)`,
-		id, hashToken(token), expires.Format(timeFormat)); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO sessions(user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		id, hashToken(token), now.Add(SessionIdle).Format(timeFormat), now.Format(timeFormat)); err != nil {
 		return "", time.Time{}, err
 	}
-	return token, expires, nil
+	return token, now.Add(SessionMax), nil
 }
 
-// UserID returns the user of a live session.
+// UserID returns the user of a live session: used within SessionIdle and logged in within
+// SessionMax. Using it pushes the idle deadline back (at most once per touchEvery).
 func (s *Store) UserID(ctx context.Context, token string) (int64, error) {
 	if token == "" {
 		return 0, ErrNoSession
 	}
+	now := s.now()
 	var id int64
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?`,
-		hashToken(token), s.now().Format(timeFormat)).Scan(&id)
+	var expires string
+	err := s.DB.QueryRowContext(ctx,
+		`SELECT user_id, expires_at FROM sessions WHERE token_hash = ? AND expires_at > ? AND created_at > ?`,
+		hashToken(token), now.Format(timeFormat), now.Add(-SessionMax).Format(timeFormat)).Scan(&id, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrNoSession
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	// Sessions from before the idle limit carry a deadline 30 days out: this also pulls them in.
+	next := now.Add(SessionIdle).Format(timeFormat)
+	if e, perr := time.Parse(timeFormat, expires); perr != nil || e.Sub(now.Add(SessionIdle)).Abs() >= touchEvery {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE token_hash = ?`,
+			next, hashToken(token)); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
+}
+
+// LogoutAll ends every session of the user, on every device.
+func (s *Store) LogoutAll(ctx context.Context, userID int64) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, userID)
+	return err
 }
 
 // Logout ends the session (no error if it was already gone).

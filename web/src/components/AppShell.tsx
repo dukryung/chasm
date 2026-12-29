@@ -7,7 +7,15 @@ const navStyle = ({ isActive }: { isActive: boolean }) => ({
   fontWeight: isActive ? 500 : 400,
 });
 
-export function AppShell({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
+export function AppShell({
+  children,
+  onLogout,
+  onLogoutAll,
+}: {
+  children: ReactNode;
+  onLogout: () => void;
+  onLogoutAll?: () => void;
+}) {
   return (
     <div style={{ minHeight: "100vh" }}>
       <header style={{ borderBottom: "1px solid var(--border)" }}>
@@ -45,6 +53,25 @@ export function AppShell({ children, onLogout }: { children: ReactNode; onLogout
             </NavLink>
           </nav>
           <div style={{ flex: 1 }} />
+          {onLogoutAll && (
+            <button
+              type="button"
+              onClick={onLogoutAll}
+              title="이 계정으로 로그인한 모든 기기의 세션을 끝냅니다"
+              style={{
+                background: "none",
+                border: 0,
+                padding: 0,
+                fontSize: 13,
+                color: "var(--muted)",
+                cursor: "pointer",
+                textDecoration: "underline",
+                textUnderlineOffset: 3,
+              }}
+            >
+              모든 기기에서 로그아웃
+            </button>
+          )}
           <button className="btn" style={{ height: 34 }} onClick={onLogout}>
             로그아웃
           </button>

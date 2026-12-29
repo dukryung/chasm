@@ -72,6 +72,23 @@ test("logout returns to the login screen", async () => {
   expect(await screen.findByLabelText("아이디")).toBeInTheDocument();
 });
 
+test("logging out of every device asks first, then returns to the login screen", async () => {
+  const fetch = mockFetch({
+    "GET /api/me": { status: 200, body: { user_id: 1 } },
+    "POST /api/logout-all": { status: 200, body: { ok: true } },
+    "GET /api/health": { status: 200, body: { ok: true, password_set: true } },
+  });
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  renderApp();
+  const all = await screen.findByRole("button", { name: "모든 기기에서 로그아웃" });
+  await userEvent.click(all);
+  expect(fetch.mock.calls.some(([p]) => p === "/api/logout-all")).toBe(false);
+  await userEvent.click(all);
+  expect(await screen.findByLabelText("아이디")).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([p]) => p === "/api/logout-all")).toBe(true);
+});
+
 test("the logo is a Möbius strip: going once around flips the band", () => {
   for (const v of [-0.4, 0, 0.3]) {
     const start = mobius(0, v);
