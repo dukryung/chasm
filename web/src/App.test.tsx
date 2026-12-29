@@ -89,6 +89,24 @@ test("logging out of every device asks first, then returns to the login screen",
   expect(fetch.mock.calls.some(([p]) => p === "/api/logout-all")).toBe(true);
 });
 
+test("an ended session asks to log in again before logging out everywhere", async () => {
+  mockFetch({
+    "GET /api/me": { status: 200, body: { user_id: 1 } },
+    "POST /api/logout-all": { status: 401, body: { error: "로그인이 필요합니다" } },
+    "GET /api/health": { status: 200, body: { ok: true, password_set: true } },
+  });
+  vi.stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  const alert = vi.fn();
+  vi.stubGlobal("alert", alert);
+  renderApp();
+  await userEvent.click(await screen.findByRole("button", { name: "모든 기기에서 로그아웃" }));
+  expect(await screen.findByLabelText("아이디")).toBeInTheDocument();
+  expect(alert).toHaveBeenCalledWith(expect.stringContaining("다시 로그인한 뒤"));
+});
+
 test("the logo is a Möbius strip: going once around flips the band", () => {
   for (const v of [-0.4, 0, 0.3]) {
     const start = mobius(0, v);

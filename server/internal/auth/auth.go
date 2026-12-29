@@ -233,10 +233,10 @@ func (s *Store) UserID(ctx context.Context, token string) (int64, error) {
 	// Sessions from before the idle limit carry a deadline 30 days out: this also pulls them in.
 	next := now.Add(SessionIdle).Format(timeFormat)
 	if e, perr := time.Parse(timeFormat, expires); perr != nil || e.Sub(now.Add(SessionIdle)).Abs() >= touchEvery {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE token_hash = ?`,
-			next, hashToken(token)); err != nil {
-			return 0, err
-		}
+		// Best effort: the session was already found valid, and a failed write (disk full, say)
+		// must not lock every page; the next request tries again.
+		_, _ = s.DB.ExecContext(ctx, `UPDATE sessions SET expires_at = ? WHERE token_hash = ?`,
+			next, hashToken(token))
 	}
 	return id, nil
 }
