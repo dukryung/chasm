@@ -172,6 +172,18 @@ func (s *Store) FindByHash(ctx context.Context, uid int64, hash string) (int64, 
 	return id, err
 }
 
+// ReusableSource is the source CreateEntry would reuse for this article (0 when it would make a new
+// one): same hash, kind and address, not edited by the user.
+func (s *Store) ReusableSource(ctx context.Context, uid int64, kind string, a *source.Article) (int64, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM sources WHERE user_id = ? AND sha256 = ? AND kind = ?
+		AND COALESCE(url, '') = ? AND edited_at IS NULL ORDER BY id LIMIT 1`, uid, a.Hash, kind, a.URL).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
 // CreateEntry stores the source (reusing an identical one) and a new entry reading it.
 func (s *Store) CreateEntry(ctx context.Context, uid int64, n NewEntry) (int64, error) {
 	if n.Kind != "url" && n.Kind != "text" && n.Kind != "pdf" {

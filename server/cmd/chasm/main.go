@@ -144,9 +144,16 @@ func reextract() error {
 		if a.Text == s.text || a.Text == "" {
 			continue
 		}
-		if _, err := store.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE id = ? AND user_id = ?`,
-			a.Text, s.id, s.uid); err != nil {
+		// Only a row nobody touched since it was read: the server may be running and the user may
+		// have edited this source meanwhile.
+		res, err := store.DB.ExecContext(ctx, `UPDATE sources SET text = ? WHERE id = ? AND user_id = ?
+			AND edited_at IS NULL AND COALESCE(text, '') = ?`, a.Text, s.id, s.uid, s.text)
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			fmt.Printf("건너뜀 %q: 그사이 원문이 바뀜\n", s.title)
+			continue
 		}
 		changed++
 		fmt.Printf("다시 뽑음 %q: %d자 → %d자\n", s.title, len([]rune(s.text)), a.Runes)

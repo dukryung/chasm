@@ -217,7 +217,8 @@ func (s *Server) createPDFEntry(w http.ResponseWriter, r *http.Request) {
 		}
 		cat = &id
 	}
-	if existing, err := s.Store.FindByHash(r.Context(), UserID(r), a.Hash); err == nil && existing == 0 {
+	// Pictures only for a new source: a reused one already has them.
+	if reuse, err := s.Store.ReusableSource(r.Context(), UserID(r), "pdf", a); err == nil && reuse == 0 {
 		a.Text = s.withPDFImages(r, data, a)
 		a.Runes = utf8.RuneCountInString(a.Text)
 	}

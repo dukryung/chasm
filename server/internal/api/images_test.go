@@ -288,3 +288,20 @@ func TestEditingASharedSourceChangesOnlyThisEntry(t *testing.T) {
 		t.Errorf("edited sources: %d", edited)
 	}
 }
+
+func TestPDFAgainAfterEditingGetsItsOwnSource(t *testing.T) {
+	a := newApp(t)
+	pdf := source.MinimalPDF("Hello chasm reader")
+	_, first := a.upload("x.pdf", pdf, a.ts.URL, nil)
+	id := int64(first["id"].(float64))
+	a.do("PUT", fmt.Sprintf("/api/entries/%d/source", id), map[string]string{"text": "고친 원문입니다."}, nil)
+	code, second := a.upload("x.pdf", pdf, a.ts.URL, nil)
+	if code != 201 {
+		t.Fatalf("second upload: %d %v", code, second)
+	}
+	var e storepkg.Entry
+	a.do("GET", fmt.Sprintf("/api/entries/%d", int64(second["id"].(float64))), nil, &e)
+	if !strings.Contains(e.Text, "Hello chasm reader") {
+		t.Errorf("new entry should get the PDF's own text, got %q", e.Text)
+	}
+}
