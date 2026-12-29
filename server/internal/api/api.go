@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.Handle("POST /api/logout-all", s.requireUser(http.HandlerFunc(s.logoutAll)))
 	mux.Handle("GET /api/me", s.requireUser(http.HandlerFunc(s.me)))
 	s.routeEntries(mux)
 	s.routeReview(mux)
@@ -217,6 +218,17 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 			s.internal(w, err)
 			return
 		}
+	}
+	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// logoutAll ends the user's sessions on every device, this one included.
+func (s *Server) logoutAll(w http.ResponseWriter, r *http.Request) {
+	if err := s.Auth.LogoutAll(r.Context(), UserID(r)); err != nil {
+		s.internal(w, err)
+		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.CookieName, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})

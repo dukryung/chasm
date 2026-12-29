@@ -142,9 +142,75 @@ func TestSessionExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Now = func() time.Time { return time.Now().Add(auth.SessionTTL + time.Minute) }
+	start := time.Now()
+	at := func(d time.Duration) { store.Now = func() time.Time { return start.Add(d) } }
+
+	// Unused for longer than SessionIdle: gone.
+	at(auth.SessionIdle + time.Minute)
 	if _, err := store.UserID(ctx, token); err != auth.ErrNoSession {
-		t.Fatalf("expired session still valid: %v", err)
+		t.Fatalf("idle session still valid: %v", err)
+	}
+
+	// Used every few days: it lives on, but not past SessionMax after login.
+	at(0)
+	token, cookieExp, err := store.Login(ctx, "owner", "correct horse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := cookieExp.Sub(start); d < auth.SessionMax-time.Minute || d > auth.SessionMax+time.Minute {
+		t.Fatalf("cookie lives %v, want SessionMax", d)
+	}
+	for d := 5 * 24 * time.Hour; d < auth.SessionMax; d += 5 * 24 * time.Hour {
+		at(d)
+		if _, err := store.UserID(ctx, token); err != nil {
+			t.Fatalf("used session ended after %v: %v", d, err)
+		}
+	}
+	at(auth.SessionMax + time.Minute)
+	if _, err := store.UserID(ctx, token); err != auth.ErrNoSession {
+		t.Fatalf("session outlived SessionMax: %v", err)
+	}
+
+	// A session from before the idle limit (deadline 30 days out) is pulled in on its next use.
+	at(0)
+	token, _, _ = store.Login(ctx, "owner", "correct horse")
+	store.DB.Exec(`UPDATE sessions SET expires_at = ?`, start.Add(29*24*time.Hour).UTC().Format("2006-01-02T15:04:05Z"))
+	at(time.Hour)
+	if _, err := store.UserID(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	at(time.Hour + auth.SessionIdle + time.Minute)
+	if _, err := store.UserID(ctx, token); err != auth.ErrNoSession {
+		t.Fatalf("old long session not shortened: %v", err)
+	}
+}
+
+func TestLogoutAll(t *testing.T) {
+	ts, store := newTestServer(t, "")
+	if err := store.SetPassword(context.Background(), "owner", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	phone, laptop, stranger := client(), client(), client()
+	for _, c := range []*http.Client{phone, laptop} {
+		if r := post(t, c, ts.URL+"/api/login", `{"username":"owner","password":"correct horse"}`); r.StatusCode != http.StatusOK {
+			t.Fatalf("login: %d", r.StatusCode)
+		}
+	}
+	if r := post(t, stranger, ts.URL+"/api/logout-all", `{}`); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("logout-all without a session: %d", r.StatusCode)
+	}
+	if r := post(t, laptop, ts.URL+"/api/logout-all", `{}`); r.StatusCode != http.StatusOK {
+		t.Fatalf("logout-all: %d", r.StatusCode)
+	}
+	for name, c := range map[string]*http.Client{"phone": phone, "laptop": laptop} {
+		if r := get(t, c, ts.URL+"/api/me"); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("%s still logged in: %d", name, r.StatusCode)
+		}
+	}
+	var n int
+	store.DB.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d sessions left", n)
 	}
 }
 
