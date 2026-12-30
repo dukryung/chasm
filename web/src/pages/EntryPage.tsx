@@ -1,4 +1,5 @@
 import { Predictions } from "../components/Predictions";
+import { Retro } from "../components/Retro";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
@@ -397,6 +398,9 @@ function Editor({
 
           {(fbB?.status === "done" || entry.status === "b_done") && (
             <Predictions entryId={entry.id} version={`${fbB?.id ?? 0}-${fbB?.status ?? ""}`} />
+          )}
+          {(fbB?.status === "done" || entry.status === "b_done") && (
+            <Retro entryId={entry.id} version={`${fbB?.id ?? 0}-${fbB?.status ?? ""}`} />
           )}
         </section>
       </div>

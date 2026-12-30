@@ -139,9 +139,10 @@ test("the library lists the predictions whose date has come", async () => {
         judged: 0,
       },
     },
+    "GET /api/retros/due": { status: 200, body: [] },
   });
   show(<PredictionsDue />);
-  const box = await screen.findByRole("region", { name: "예측 확인" });
+  const box = await screen.findByRole("region", { name: "돌아볼 것" });
   expect(box).toHaveTextContent("확인할 때가 된 예측 1");
   expect(within(box).getByRole("link")).toHaveAttribute("href", "/entries/7#predictions");
   expect(box).toHaveTextContent("확정하지 않은 예측이 2개");

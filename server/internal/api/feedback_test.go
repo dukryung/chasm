@@ -137,6 +137,8 @@ func fakeCoach(req ai.Request) (any, error) {
 		return answerA(req)
 	case strings.Contains(string(req.Schema), "past_conflicts"):
 		return answerB(req)
+	case strings.Contains(string(req.Schema), "next_question"):
+		return answerRetro(req)
 	case strings.Contains(string(req.Schema), "premises"):
 		return answerReview(req)
 	default:
