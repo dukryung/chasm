@@ -21,6 +21,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/predict"
+	"github.com/dukryung/chasm/server/internal/retro"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	"github.com/dukryung/chasm/server/internal/store"
@@ -40,6 +41,8 @@ type Server struct {
 	Plan *plan.Service
 	// Predict keeps the predictions in ② for scoring later; nil turns them off (404).
 	Predict *predict.Service
+	// Retro keeps the look-backs (③ 복기); nil turns them off (404).
+	Retro   *retro.Service
 	DataDir string // uploaded PDFs live under DataDir/files
 	WebDir  string // built web app (web/dist); empty = API only
 	Secure  bool   // mark cookies Secure on every host (otherwise only on hosts other than this machine)
@@ -66,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	s.routeReview(mux)
 	s.routeImages(mux)
 	s.routePredictions(mux)
+	s.routeRetro(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "없는 API 입니다")
 	})

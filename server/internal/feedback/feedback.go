@@ -18,6 +18,7 @@ import (
 
 	"github.com/dukryung/chasm/server/internal/ai"
 	"github.com/dukryung/chasm/server/internal/images"
+	"github.com/dukryung/chasm/server/internal/retro"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/store"
 )
@@ -293,6 +294,11 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 	}
 	if b, ok := out.(ResultB); ok {
 		if err := savePredictions(tx, j, b.Predictions); err != nil {
+			return err
+		}
+	}
+	if j.stage == "B" {
+		if err := retro.ScheduleFirst(tx, j.uid, j.entry.ID, j.today); err != nil {
 			return err
 		}
 	}

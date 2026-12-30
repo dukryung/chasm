@@ -39,6 +39,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
 	"github.com/dukryung/chasm/server/internal/predict"
+	"github.com/dukryung/chasm/server/internal/retro"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
@@ -224,8 +225,13 @@ func serve() error {
 		return err
 	}
 	defer pr.Close()
+	rt := &retro.Service{DB: store.DB, AI: fb.AI, Log: log}
+	if err := rt.Start(ctx); err != nil {
+		return err
+	}
+	defer rt.Close()
 
-	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv, Plan: pl, Predict: pr,
+	s := &api.Server{Auth: store, Store: entries, Fetcher: &source.Fetcher{}, Feedback: fb, Review: rv, Plan: pl, Predict: pr, Retro: rt,
 		Images:  &images.Service{DB: store.DB, DataDir: dataDir(), Fetcher: &source.Fetcher{}},
 		DataDir: dataDir(), WebDir: webDir, Log: log}
 	if h := os.Getenv("CHASM_HOSTS"); h != "" {

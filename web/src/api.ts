@@ -290,6 +290,57 @@ export type PredictionOverview = {
   judged: number;
 };
 
+/** ①② as the entry's first feedback saw them: what a look-back is held against. */
+export type RetroThen = {
+  purpose: string;
+  reflection: string;
+  intent?: string;
+  date: string;
+};
+
+export type RetroCause = "new_evidence" | "hindsight" | "reframing" | "unclear";
+
+/** The AI's feedback on a look-back. */
+export type RetroFeedback = {
+  summary: string;
+  changes: {
+    point: string;
+    then_quote: string;
+    now_quote: string;
+    cause: RetroCause;
+    comment: string;
+  }[];
+  held: { point: string; then_quote: string }[];
+  missed: { point: string; source_quote: string }[];
+  hindsight: { risk: "low" | "medium" | "high"; why: string };
+  lesson: string;
+  fix: { method: string; drill: string };
+  next_question: string;
+};
+
+export type Retro = {
+  id: number;
+  entry_id: number;
+  body: string;
+  then: RetroThen;
+  fb_status: "" | "running" | "done" | "failed";
+  feedback?: RetroFeedback;
+  fb_error?: string;
+  fb_stale: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RetroState = {
+  due: string | null;
+  today: string;
+  ready: boolean;
+  then: RetroThen | null;
+  items: Retro[];
+};
+
+export type RetroDue = { entry_id: number; title: string; due: string };
+
 export const api = {
   health: () => request<{ ok: boolean; password_set: boolean }>("GET", "/api/health"),
   me: () => request<{ user_id: number }>("GET", "/api/me"),
@@ -310,6 +361,16 @@ export const api = {
     request<{ ok: true }>("POST", `/api/predictions/${id}/dismiss`, {}),
   judgePrediction: (id: number, j: Judgment) =>
     request<Prediction>("POST", `/api/predictions/${id}/judge`, j),
+  retro: (entryId: number) => request<RetroState>("GET", `/api/entries/${entryId}/retro`),
+  setRetroDue: (entryId: number, due: string | null) =>
+    request<{ ok: true }>("PUT", `/api/entries/${entryId}/retro/due`, { due }),
+  createRetro: (entryId: number, body: string) =>
+    request<Retro>("POST", `/api/entries/${entryId}/retros`, { body }),
+  /** keepalive: the request survives the tab closing (body must be under ~64KB). */
+  updateRetro: (id: number, body: string, keepalive = false) =>
+    request<Retro>("PATCH", `/api/retros/${id}`, { body }, keepalive),
+  retroFeedback: (id: number) => request<{ ok: true }>("POST", `/api/retros/${id}/feedback`, {}),
+  dueRetros: () => request<RetroDue[]>("GET", "/api/retros/due"),
   reviewPrediction: (id: number) =>
     request<{ ok: true }>("POST", `/api/predictions/${id}/review`, {}),
 
