@@ -20,6 +20,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
+	"github.com/dukryung/chasm/server/internal/predict"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	"github.com/dukryung/chasm/server/internal/store"
@@ -36,7 +37,9 @@ type Server struct {
 	// Images keeps the pictures in source texts and the user's writing; nil turns them off (404).
 	Images *images.Service
 	// Plan makes the practice plan across all entries; nil turns it off (404).
-	Plan    *plan.Service
+	Plan *plan.Service
+	// Predict keeps the predictions in ② for scoring later; nil turns them off (404).
+	Predict *predict.Service
 	DataDir string // uploaded PDFs live under DataDir/files
 	WebDir  string // built web app (web/dist); empty = API only
 	Secure  bool   // mark cookies Secure on every host (otherwise only on hosts other than this machine)
@@ -62,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	s.routeEntries(mux)
 	s.routeReview(mux)
 	s.routeImages(mux)
+	s.routePredictions(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "없는 API 입니다")
 	})

@@ -22,6 +22,7 @@ import (
 	"github.com/dukryung/chasm/server/internal/feedback"
 	"github.com/dukryung/chasm/server/internal/images"
 	"github.com/dukryung/chasm/server/internal/plan"
+	"github.com/dukryung/chasm/server/internal/predict"
 	"github.com/dukryung/chasm/server/internal/review"
 	"github.com/dukryung/chasm/server/internal/source"
 	storepkg "github.com/dukryung/chasm/server/internal/store"
@@ -36,6 +37,7 @@ type app struct {
 	data  string
 	fb    *feedback.Service
 	plan  *plan.Service
+	pred  *predict.Service
 	ai    *ai.Fake
 }
 
@@ -64,11 +66,16 @@ func newApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	t.Cleanup(pl.Close)
+	pr := &predict.Service{DB: conn, Store: st, AI: fake, Fetch: &source.Fetcher{AllowPrivate: true}}
+	if err := pr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pr.Close)
 	ts := httptest.NewServer((&Server{Auth: a, Store: st, Fetcher: &source.Fetcher{AllowPrivate: true}, DataDir: data,
-		Feedback: fb, Review: rv, Plan: pl,
+		Feedback: fb, Review: rv, Plan: pl, Predict: pr,
 		Images: &images.Service{DB: conn, DataDir: data, Fetcher: &source.Fetcher{AllowPrivate: true}}}).Handler())
 	t.Cleanup(ts.Close)
-	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, plan: pl, ai: fake}
+	ap := &app{t: t, ts: ts, c: client(), store: st, data: data, fb: fb, plan: pl, pred: pr, ai: fake}
 	if code := ap.do("POST", "/api/login", map[string]string{"username": "owner", "password": "correct horse"}, nil); code != 200 {
 		t.Fatalf("login %d", code)
 	}

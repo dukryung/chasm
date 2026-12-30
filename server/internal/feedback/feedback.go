@@ -147,7 +147,7 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 			return 0, err
 		}
 		req = ai.Request{System: system(patterns),
-			Prompt: promptB(m, texts["intent"], texts["purpose"], texts["reflection"], aSummary, past),
+			Prompt: promptB(m, texts["intent"], texts["purpose"], texts["reflection"], aSummary, past, today()),
 			Schema: schemaB(keys(patterns))}
 	}
 	if m.HasPDF {
@@ -170,7 +170,8 @@ func (s *Service) Request(ctx context.Context, uid, entryID int64, stage string)
 	}
 	id, _ := res.LastInsertId()
 
-	job := job{id: id, uid: uid, entry: e, stage: stage, texts: texts, patterns: patterns, past: past, req: req}
+	job := job{id: id, uid: uid, entry: e, stage: stage, texts: texts, patterns: patterns, past: past, req: req,
+		today: today()}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -188,7 +189,11 @@ type job struct {
 	patterns []pattern
 	past     []pastEntry
 	req      ai.Request
+	today    string // YYYY-MM-DD in local time, when the feedback was asked for
 }
+
+// today is the user's date (the server runs on the user's own machine, so local time).
+func today() string { return time.Now().Format("2006-01-02") }
 
 func (s *Service) run(j job) {
 	ctx := s.background()
@@ -230,7 +235,7 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		if err := json.Unmarshal(res.Output, &b); err != nil {
 			return fmt.Errorf("AI 응답 형식이 맞지 않습니다: %w", err)
 		}
-		dropped = checkB(&b, j.texts, src, j.past)
+		dropped = checkB(&b, j.texts, src, j.past, j.today)
 		findings, out = b.Findings, b
 	}
 	if dropped > 0 {
@@ -286,6 +291,11 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 			return err
 		}
 	}
+	if b, ok := out.(ResultB); ok {
+		if err := savePredictions(tx, j, b.Predictions); err != nil {
+			return err
+		}
+	}
 	status := "a_done"
 	if j.stage == "B" {
 		status = "b_done"
@@ -296,6 +306,32 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// savePredictions replaces the entry's unconfirmed predictions with the ones from this feedback.
+// Ones the user already confirmed or judged stay, and the same sentence is not offered again.
+func savePredictions(tx *sql.Tx, j job, ps []PredictionDraft) error {
+	if _, err := tx.Exec(`DELETE FROM predictions WHERE entry_id = ? AND user_id = ? AND status = 'draft'`,
+		j.entry.ID, j.uid); err != nil {
+		return err
+	}
+	for _, p := range ps {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM predictions WHERE entry_id = ? AND user_id = ? AND quote = ?`,
+			j.entry.ID, j.uid, p.MyQuote).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := tx.Exec(`INSERT INTO predictions(user_id, entry_id, feedback_id, kind, quote, statement, criteria,
+			due_date, checkable, ai_note, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'draft',?,?)`,
+			j.uid, j.entry.ID, j.id, p.Kind, p.MyQuote, p.Statement, p.Criteria, nullIfEmpty(p.DueDate),
+			p.Checkable, p.Note, now(), now()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nullIfEmpty(s string) any {

@@ -230,6 +230,66 @@ export type FeedbackState = {
   suggestion: { category: string; reason: string; is_new: boolean } | null;
 };
 
+export type PredictionKind = "prediction" | "guess" | "assumption";
+export type Outcome = "right" | "partial" | "wrong" | "unknown";
+export type Reasoning = "sound" | "flawed";
+
+/** The AI's look back at a judged prediction. */
+export type PredictionReview = {
+  outcome: Outcome;
+  outcome_reason: string;
+  reasoning: Reasoning;
+  reasoning_reason: string;
+  verdict: string;
+  premises: { premise: string; held: "held" | "failed" | "unclear"; why: string }[];
+  lesson: string;
+  fix: { method: string; drill: string };
+};
+
+/** A prediction, guess or assumption in ②, frozen on confirming and judged later. */
+export type Prediction = {
+  id: number;
+  entry_id: number;
+  entry_title?: string;
+  kind: PredictionKind;
+  quote: string;
+  statement: string;
+  criteria: string;
+  due_date: string;
+  confidence: number | null;
+  checkable: boolean;
+  ai_note: string;
+  status: "draft" | "open" | "judged" | "dismissed";
+  outcome: Outcome | "";
+  reasoning: Reasoning | "";
+  judge_note: string;
+  evidence: string;
+  review_status: "" | "running" | "done" | "failed";
+  review?: PredictionReview;
+  review_error?: string;
+  created_at: string;
+  confirmed_at?: string;
+  judged_at?: string;
+};
+
+export type PredictionInput = Partial<
+  Pick<Prediction, "kind" | "statement" | "criteria" | "due_date"> & { confidence: number }
+>;
+
+export type Judgment = {
+  outcome: Outcome;
+  reasoning: Reasoning | "";
+  note: string;
+  evidence: string;
+};
+
+export type PredictionOverview = {
+  due: Prediction[];
+  upcoming: Prediction[];
+  drafts: number;
+  judged: number;
+};
+
 export const api = {
   health: () => request<{ ok: boolean; password_set: boolean }>("GET", "/api/health"),
   me: () => request<{ user_id: number }>("GET", "/api/me"),
@@ -237,6 +297,21 @@ export const api = {
     request<{ ok: true }>("POST", "/api/login", { username, password }),
   logout: () => request<{ ok: true }>("POST", "/api/logout", {}),
   logoutAll: () => request<{ ok: true }>("POST", "/api/logout-all", {}),
+  predictions: (entryId: number) =>
+    request<Prediction[]>("GET", `/api/entries/${entryId}/predictions`),
+  addPrediction: (entryId: number, input: PredictionInput) =>
+    request<Prediction>("POST", `/api/entries/${entryId}/predictions`, input),
+  predictionOverview: () => request<PredictionOverview>("GET", "/api/predictions"),
+  editPrediction: (id: number, input: PredictionInput) =>
+    request<Prediction>("PATCH", `/api/predictions/${id}`, input),
+  confirmPrediction: (id: number) =>
+    request<Prediction>("POST", `/api/predictions/${id}/confirm`, {}),
+  dismissPrediction: (id: number) =>
+    request<{ ok: true }>("POST", `/api/predictions/${id}/dismiss`, {}),
+  judgePrediction: (id: number, j: Judgment) =>
+    request<Prediction>("POST", `/api/predictions/${id}/judge`, j),
+  reviewPrediction: (id: number) =>
+    request<{ ok: true }>("POST", `/api/predictions/${id}/review`, {}),
 
   categories: () => request<Category[]>("GET", "/api/categories"),
   createCategory: (name: string) => request<Category>("POST", "/api/categories", { name }),

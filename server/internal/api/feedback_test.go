@@ -117,6 +117,17 @@ func answerB(req ai.Request) (any, error) {
 		"strengths": []any{map[string]any{"point": "다시 읽고 고침", "my_quote": "다시 읽으니"}},
 		"practices": []any{map[string]any{"title": "반대 근거 먼저", "how": "①을 쓴 뒤 반대 근거를 하나 찾는다",
 			"pattern": "confirmation"}},
+		"predictions": []any{
+			map[string]any{"kind": "prediction", "my_quote": "이번 국면에서는 늦었다고 본다",
+				"statement": "2027년 말까지 연준이 경기 침체를 공식 확인한 뒤에야 첫 인하를 한다",
+				"criteria":  "NBER 침체 판정일과 첫 인하일 비교", "due_date": "2099-12-31", "checkable": false,
+				"note": "'늦었다'의 기준을 정해야 채점할 수 있다"},
+			map[string]any{"kind": "guess", "my_quote": "사용자가 쓰지 않은 예측", "statement": "s", "criteria": "c",
+				"due_date": "2099-01-01", "checkable": true, "note": ""},
+			map[string]any{"kind": "assumption", "my_quote": "글은 기준을 밝히라고 요구한다",
+				"statement": "글이 판단 기준을 요구한다", "criteria": "원문 확인", "due_date": "2001-01-01",
+				"checkable": true, "note": ""},
+		},
 	}, nil
 }
 
@@ -126,6 +137,8 @@ func fakeCoach(req ai.Request) (any, error) {
 		return answerA(req)
 	case strings.Contains(string(req.Schema), "past_conflicts"):
 		return answerB(req)
+	case strings.Contains(string(req.Schema), "premises"):
+		return answerReview(req)
 	default:
 		return map[string]any{"category": "경제", "is_new": true, "reason": "금리 이야기"}, nil
 	}

@@ -1,3 +1,4 @@
+import { Predictions } from "../components/Predictions";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Category, type Entry, type Field, type Text } from "../api";
@@ -392,6 +393,10 @@ function Editor({
               }
               onRequest={() => ask("B")}
             />
+          )}
+
+          {(fbB?.status === "done" || entry.status === "b_done") && (
+            <Predictions entryId={entry.id} version={`${fbB?.id ?? 0}-${fbB?.status ?? ""}`} />
           )}
         </section>
       </div>
