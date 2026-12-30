@@ -92,13 +92,20 @@ func TestPredictionFlow(t *testing.T) {
 		t.Fatalf("edit after confirm: %d", code)
 	}
 
-	// Feedback again: the confirmed one stays and is not offered twice; the other draft is replaced.
+	// ② changes after confirming: the review must still read ② as it was.
+	a.write(id, "reflection", myThought+" 나중에 덧붙인 생각.")
+	// A draft the user touched survives a new feedback.
+	edited := ps[1].ID
+	if code := a.do("PATCH", fmt.Sprintf("/api/predictions/%d", edited), map[string]any{"confidence": 40}, nil); code != 200 {
+		t.Fatalf("edit second draft: %d", code)
+	}
+	// Feedback again: the confirmed one stays and is not offered twice; the edited draft stays.
 	if code := a.do("POST", fmt.Sprintf("/api/entries/%d/feedback", id), map[string]string{"stage": "B"}, nil); code != 202 {
 		t.Fatalf("B again: %d", code)
 	}
 	a.fb.Wait()
 	ps = a.predictions(id)
-	if len(ps) != 2 || ps[0].ID != p || ps[0].Status != "open" || ps[1].Status != "draft" {
+	if len(ps) != 2 || ps[0].ID != p || ps[0].Status != "open" || ps[1].ID != edited || ps[1].Status != "draft" {
 		t.Fatalf("after second feedback: %+v", ps)
 	}
 	if code := a.do("POST", fmt.Sprintf("/api/predictions/%d/dismiss", ps[1].ID), map[string]any{}, nil); code != 200 {
@@ -140,6 +147,13 @@ func TestPredictionFlow(t *testing.T) {
 		if !strings.Contains(lastReviewPrompt, want) {
 			t.Errorf("review prompt lacks %q", want)
 		}
+	}
+	if strings.Contains(lastReviewPrompt, "나중에 덧붙인 생각") {
+		t.Error("review read ② as it is now, not as it was when confirmed")
+	}
+	// A judged prediction cannot be set aside.
+	if code := a.do("POST", path+"/dismiss", map[string]any{}, nil); code != 409 {
+		t.Errorf("dismiss judged: %d", code)
 	}
 	// Judging again drops the old review.
 	a.do("POST", path+"/judge", map[string]any{"outcome": "wrong", "reasoning": "flawed", "evidence": "다시 봄"}, &row)
@@ -186,5 +200,35 @@ func TestPredictionsAreTheUsers(t *testing.T) {
 	a.do("GET", "/api/predictions", nil, &ov)
 	if ov.Drafts != 1 {
 		t.Errorf("drafts counted across users: %d", ov.Drafts)
+	}
+}
+
+// A judgment that changes while the review runs: the review is thrown away, and the prediction
+// is not left locked as "running".
+func TestReviewOfAChangedJudgment(t *testing.T) {
+	a := newApp(t)
+	id := a.textEntry()
+	a.store.DB.Exec(`INSERT INTO predictions(id, user_id, entry_id, statement, criteria, due_date, confidence, status,
+		outcome, evidence, judged_at) VALUES (5, 1, ?, 's', 'c', '2099-01-01', 50, 'judged', 'right', '근거', '2026-12-30T00:00:00Z')`, id)
+	a.ai.Fn = func(req ai.Request) (any, error) {
+		a.store.DB.Exec(`UPDATE predictions SET judge_version = judge_version + 1 WHERE id = 5`)
+		return answerReview(req)
+	}
+	if code := a.do("POST", "/api/predictions/5/review", map[string]any{}, nil); code != 202 {
+		t.Fatalf("review: %d", code)
+	}
+	a.pred.Wait()
+	ps := a.predictions(id)
+	if len(ps) != 1 || ps[0].ReviewStatus != "failed" || ps[0].Review != nil {
+		t.Fatalf("stale review: %+v", ps)
+	}
+	// And it can be asked again.
+	a.ai.Fn = answerReview
+	if code := a.do("POST", "/api/predictions/5/review", map[string]any{}, nil); code != 202 {
+		t.Fatalf("review again: %d", code)
+	}
+	a.pred.Wait()
+	if ps := a.predictions(id); ps[0].ReviewStatus != "done" {
+		t.Fatalf("second review: %+v", ps[0])
 	}
 }

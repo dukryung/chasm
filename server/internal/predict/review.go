@@ -88,11 +88,17 @@ func (s *Service) gather(ctx context.Context, uid int64, p *Prediction) (*materi
 	if err != nil {
 		return nil, err
 	}
-	m := &material{Title: e.Title, P: p, Purpose: e.Texts["purpose"].Body, Reflection: e.Texts["reflection"].Body}
+	// What the user wrote and was told when the prediction was made, not what came later: judging
+	// the reasoning by a later ② or a later feedback would be hindsight.
+	m := &material{Title: e.Title, P: p, Purpose: e.Texts["purpose"].Body, Reflection: p.ReflectionThen}
+	if m.Reflection == "" {
+		m.Reflection = e.Texts["reflection"].Body
+	}
 	var raw sql.NullString
 	err = s.DB.QueryRowContext(ctx, `SELECT f.response_json FROM feedbacks f JOIN entries e ON e.id = f.entry_id
-		WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = 'B' AND f.status = 'done' ORDER BY f.id DESC LIMIT 1`,
-		p.EntryID, uid).Scan(&raw)
+		WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = 'B' AND f.status = 'done'
+		ORDER BY (f.id = ?) DESC, (f.created_at <= ?) DESC, f.id DESC LIMIT 1`,
+		p.EntryID, uid, p.FeedbackID, p.ConfirmedAt).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
@@ -143,6 +149,7 @@ func reviewPrompt(m *material) string {
 	var b strings.Builder
 	p := m.P
 	fmt.Fprintf(&b, "<entry title=%q>\n", m.Title)
+	// my_reflection is ② as it was when the prediction was confirmed.
 	b.WriteString(tagged("my_purpose", m.Purpose))
 	b.WriteString(tagged("my_reflection", m.Reflection))
 	b.WriteString("</entry>\n")
@@ -217,25 +224,30 @@ func (s *Service) RequestReview(ctx context.Context, uid, id int64) error {
 	if s.closed {
 		return ErrClosed
 	}
+	// Only for the verdict the material was gathered from (a judgment may have changed meanwhile).
 	res, err := s.DB.ExecContext(ctx, `UPDATE predictions SET review_status = 'running', review_error = ''
-		WHERE id = ? AND user_id = ? AND status = 'judged' AND review_status <> 'running'`, id, uid)
+		WHERE id = ? AND user_id = ? AND status = 'judged' AND review_status <> 'running' AND judge_version = ?`,
+		id, uid, p.Version)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrRunning
+		if now, err := s.get(ctx, uid, id); err == nil && now.ReviewStatus == "running" {
+			return ErrRunning
+		}
+		return rule("그사이 판정이 바뀌었어요. 다시 요청해 주세요")
 	}
 	req := ai.Request{System: reviewSystem, Prompt: reviewPrompt(m), Schema: reviewSchema}
-	judgedAt := p.JudgedAt
+	version := p.Version
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		s.runReview(id, uid, judgedAt, req)
+		s.runReview(id, uid, version, req)
 	}()
 	return nil
 }
 
-func (s *Service) runReview(id, uid int64, judgedAt string, req ai.Request) {
+func (s *Service) runReview(id, uid, version int64, req ai.Request) {
 	ctx := s.background()
 	res, err := s.AI.Run(ctx, req)
 	var body []byte
@@ -262,9 +274,20 @@ func (s *Service) runReview(id, uid int64, judgedAt string, req ai.Request) {
 		}
 		return
 	}
-	// Only onto the verdict it was made from (Judge refuses while a review runs, so it should be).
-	if _, err := s.DB.Exec(`UPDATE predictions SET review_status = 'done', review_json = ? WHERE id = ? AND user_id = ?
-		AND review_status = 'running' AND judged_at = ?`, string(body), id, uid, judgedAt); err != nil && s.Log != nil {
-		s.Log.Warn("추론 평가를 저장하지 못했습니다", "prediction", id, "err", err)
+	// Only onto the verdict it was made from (Judge refuses while a review runs, so it should be);
+	// otherwise the row must not stay "running", or it would stay locked.
+	res2, err := s.DB.Exec(`UPDATE predictions SET review_status = 'done', review_json = ? WHERE id = ? AND user_id = ?
+		AND review_status = 'running' AND judge_version = ?`, string(body), id, uid, version)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("추론 평가를 저장하지 못했습니다", "prediction", id, "err", err)
+		}
+		s.DB.Exec(`UPDATE predictions SET review_status = 'failed', review_error = '평가를 저장하지 못했습니다. 다시 요청하세요'
+			WHERE id = ? AND user_id = ? AND review_status = 'running'`, id, uid)
+		return
+	}
+	if n, _ := res2.RowsAffected(); n == 0 {
+		s.DB.Exec(`UPDATE predictions SET review_status = 'failed', review_error = '판정이 바뀌어 이 평가는 버렸습니다. 다시 요청하세요'
+			WHERE id = ? AND user_id = ? AND review_status = 'running'`, id, uid)
 	}
 }

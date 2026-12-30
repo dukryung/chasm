@@ -14,10 +14,13 @@ CREATE TABLE predictions (
   confidence    INTEGER CHECK (confidence BETWEEN 0 AND 100),
   checkable     INTEGER NOT NULL DEFAULT 1,        -- AI 가 본 대로 채점할 수 있는 문장인지
   ai_note       TEXT NOT NULL DEFAULT '',          -- 채점할 수 있게 고치는 요령 등
+  edited        INTEGER NOT NULL DEFAULT 0,        -- 사용자가 초안을 고쳤으면 1 (피드백을 다시 받아도 남김)
+  reflection_then TEXT NOT NULL DEFAULT '',        -- 확정할 때의 ② (나중에 고쳐도 추론 평가는 이것으로)
   status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','open','judged','dismissed')),
   outcome       TEXT NOT NULL DEFAULT '' CHECK (outcome IN ('','right','partial','wrong','unknown')),
   reasoning     TEXT NOT NULL DEFAULT '' CHECK (reasoning IN ('','sound','flawed')),
   judge_note    TEXT NOT NULL DEFAULT '',
+  judge_version INTEGER NOT NULL DEFAULT 0,        -- 판정할 때마다 1씩: 추론 평가가 어느 판정에 대한 것인지
   evidence      TEXT NOT NULL DEFAULT '',
   review_status TEXT NOT NULL DEFAULT '' CHECK (review_status IN ('','running','done','failed')),
   review_json   TEXT,

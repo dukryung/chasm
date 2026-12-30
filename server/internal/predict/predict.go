@@ -111,31 +111,34 @@ func (s *Service) background() context.Context {
 
 // Prediction is one row, as the page shows it.
 type Prediction struct {
-	ID           int64           `json:"id"`
-	EntryID      int64           `json:"entry_id"`
-	EntryTitle   string          `json:"entry_title,omitempty"`
-	Kind         string          `json:"kind"`
-	Quote        string          `json:"quote"`
-	Statement    string          `json:"statement"`
-	Criteria     string          `json:"criteria"`
-	DueDate      string          `json:"due_date"`
-	Confidence   *int            `json:"confidence"`
-	Checkable    bool            `json:"checkable"`
-	AINote       string          `json:"ai_note"`
-	Status       string          `json:"status"`
-	Outcome      string          `json:"outcome"`
-	Reasoning    string          `json:"reasoning"`
-	JudgeNote    string          `json:"judge_note"`
-	Evidence     string          `json:"evidence"`
-	ReviewStatus string          `json:"review_status"`
-	Review       json.RawMessage `json:"review,omitempty"`
-	ReviewError  string          `json:"review_error,omitempty"`
-	CreatedAt    string          `json:"created_at"`
-	ConfirmedAt  string          `json:"confirmed_at,omitempty"`
-	JudgedAt     string          `json:"judged_at,omitempty"`
+	ID             int64           `json:"id"`
+	EntryID        int64           `json:"entry_id"`
+	FeedbackID     int64           `json:"-"`
+	Version        int64           `json:"-"` // judge_version
+	ReflectionThen string          `json:"-"`
+	EntryTitle     string          `json:"entry_title,omitempty"`
+	Kind           string          `json:"kind"`
+	Quote          string          `json:"quote"`
+	Statement      string          `json:"statement"`
+	Criteria       string          `json:"criteria"`
+	DueDate        string          `json:"due_date"`
+	Confidence     *int            `json:"confidence"`
+	Checkable      bool            `json:"checkable"`
+	AINote         string          `json:"ai_note"`
+	Status         string          `json:"status"`
+	Outcome        string          `json:"outcome"`
+	Reasoning      string          `json:"reasoning"`
+	JudgeNote      string          `json:"judge_note"`
+	Evidence       string          `json:"evidence"`
+	ReviewStatus   string          `json:"review_status"`
+	Review         json.RawMessage `json:"review,omitempty"`
+	ReviewError    string          `json:"review_error,omitempty"`
+	CreatedAt      string          `json:"created_at"`
+	ConfirmedAt    string          `json:"confirmed_at,omitempty"`
+	JudgedAt       string          `json:"judged_at,omitempty"`
 }
 
-const columns = `p.id, p.entry_id, s.title, p.kind, p.quote, p.statement, p.criteria, COALESCE(p.due_date, ''),
+const columns = `p.id, p.entry_id, COALESCE(p.feedback_id, 0), p.judge_version, p.reflection_then, s.title, p.kind, p.quote, p.statement, p.criteria, COALESCE(p.due_date, ''),
 	p.confidence, p.checkable, p.ai_note, p.status, p.outcome, p.reasoning, p.judge_note, p.evidence,
 	p.review_status, p.review_json, p.review_error, p.created_at, COALESCE(p.confirmed_at, ''), COALESCE(p.judged_at, '')
 	FROM predictions p JOIN entries e ON e.id = p.entry_id AND e.user_id = p.user_id
@@ -145,7 +148,7 @@ func scan(rows interface{ Scan(...any) error }) (*Prediction, error) {
 	var p Prediction
 	var conf sql.NullInt64
 	var review sql.NullString
-	if err := rows.Scan(&p.ID, &p.EntryID, &p.EntryTitle, &p.Kind, &p.Quote, &p.Statement, &p.Criteria, &p.DueDate,
+	if err := rows.Scan(&p.ID, &p.EntryID, &p.FeedbackID, &p.Version, &p.ReflectionThen, &p.EntryTitle, &p.Kind, &p.Quote, &p.Statement, &p.Criteria, &p.DueDate,
 		&conf, &p.Checkable, &p.AINote, &p.Status, &p.Outcome, &p.Reasoning, &p.JudgeNote, &p.Evidence,
 		&p.ReviewStatus, &review, &p.ReviewError, &p.CreatedAt, &p.ConfirmedAt, &p.JudgedAt); err != nil {
 		return nil, err
@@ -330,7 +333,7 @@ func (s *Service) Edit(ctx context.Context, uid, id int64, in Input) (*Predictio
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE predictions SET kind = COALESCE(?, kind), statement = COALESCE(?, statement),
 		criteria = COALESCE(?, criteria), due_date = CASE WHEN ? THEN ? ELSE due_date END,
-		confidence = CASE WHEN ? THEN ? ELSE confidence END, updated_at = ?
+		confidence = CASE WHEN ? THEN ? ELSE confidence END, edited = 1, updated_at = ?
 		WHERE id = ? AND user_id = ? AND status = 'draft'`,
 		in.Kind, in.Statement, in.Criteria, in.DueDate != nil, nullable(deref(in.DueDate)),
 		in.Confidence != nil, in.Confidence, s.stamp(), id, uid)
@@ -364,7 +367,10 @@ func (s *Service) Confirm(ctx context.Context, uid, id int64) (*Prediction, erro
 	case p.Confidence == nil:
 		return nil, rule("얼마나 확신하는지(%)를 정해야 확정할 수 있어요")
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE predictions SET status = 'open', confirmed_at = ?, updated_at = ?
+	// ② as it is now is what the prediction was made from: the review reads this, not a later ②.
+	if _, err := s.DB.ExecContext(ctx, `UPDATE predictions SET status = 'open', confirmed_at = ?, updated_at = ?,
+		reflection_then = COALESCE((SELECT t.body FROM entry_texts t WHERE t.entry_id = predictions.entry_id
+			AND t.field = 'reflection' ORDER BY t.version DESC LIMIT 1), '')
 		WHERE id = ? AND user_id = ? AND status = 'draft'`, s.stamp(), s.stamp(), id, uid); err != nil {
 		return nil, err
 	}
@@ -380,9 +386,15 @@ func (s *Service) Dismiss(ctx context.Context, uid, id int64) error {
 	if p.Status != "draft" && p.Status != "open" {
 		return rule("판정한 예측은 뺄 수 없어요")
 	}
-	_, err = s.DB.ExecContext(ctx, `UPDATE predictions SET status = 'dismissed', updated_at = ? WHERE id = ? AND user_id = ?`,
-		s.stamp(), id, uid)
-	return err
+	res, err := s.DB.ExecContext(ctx, `UPDATE predictions SET status = 'dismissed', updated_at = ?
+		WHERE id = ? AND user_id = ? AND status IN ('draft','open')`, s.stamp(), id, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return rule("판정한 예측은 뺄 수 없어요")
+	}
+	return nil
 }
 
 // Judgment is the user's verdict: the outcome, and separately whether the reasoning held.
@@ -420,7 +432,8 @@ func (s *Service) Judge(ctx context.Context, uid, id int64, j Judgment) (*Predic
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.DB.ExecContext(ctx, `UPDATE predictions SET status = 'judged', outcome = ?, reasoning = ?, judge_note = ?,
-		evidence = ?, judged_at = ?, updated_at = ?, review_status = '', review_json = NULL, review_error = ''
+		evidence = ?, judged_at = ?, updated_at = ?, review_status = '', review_json = NULL, review_error = '',
+		judge_version = judge_version + 1
 		WHERE id = ? AND user_id = ? AND status IN ('open','judged') AND review_status <> 'running'`,
 		j.Outcome, j.Reasoning, j.Note, j.Evidence, s.stamp(), s.stamp(), id, uid)
 	if err != nil {

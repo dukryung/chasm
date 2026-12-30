@@ -333,14 +333,20 @@ function DraftForm({
   const ready = statement.trim() !== "" && criteria.trim() !== "" && due >= tomorrow() && touched;
   const [saveError, setSaveError] = useState("");
   // Saving as the user leaves a field runs on its own (not through run), so it never blocks
-  // the 확정 click that caused the blur; 확정 saves again before confirming anyway.
+  // the 확정 click that caused the blur. 확정 waits for that save first, and once confirming has
+  // begun a late draft reply no longer overwrites the card.
+  const pending = useRef<Promise<unknown>>(Promise.resolve());
+  const confirming = useRef(false);
   const keep = () => {
-    save()
+    pending.current = save()
       .then((np) => {
+        if (confirming.current) return;
         setSaveError("");
         onChange(np);
       })
-      .catch((e) => setSaveError(errText(e)));
+      .catch((e) => {
+        if (!confirming.current) setSaveError(errText(e));
+      });
   };
   const save = () =>
     api.editPrediction(p.id, {
@@ -434,11 +440,18 @@ function DraftForm({
           className="btn btn-primary"
           disabled={!ready || busy}
           onClick={() =>
-            run(() =>
-              save()
-                .then(() => api.confirmPrediction(p.id))
-                .then(onChange),
-            )
+            run(async () => {
+              await pending.current;
+              confirming.current = true;
+              try {
+                await save();
+                onChange(await api.confirmPrediction(p.id));
+                setSaveError("");
+              } catch (e) {
+                confirming.current = false;
+                throw e;
+              }
+            })
           }
         >
           확정

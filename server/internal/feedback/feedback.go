@@ -308,10 +308,10 @@ func (s *Service) finish(j job, res *ai.Result, took time.Duration) error {
 	return tx.Commit()
 }
 
-// savePredictions replaces the entry's unconfirmed predictions with the ones from this feedback.
-// Ones the user already confirmed or judged stay, and the same sentence is not offered again.
+// savePredictions replaces the entry's untouched drafts with the ones from this feedback. Drafts
+// the user edited, and confirmed or judged ones, stay; the same sentence is not offered again.
 func savePredictions(tx *sql.Tx, j job, ps []PredictionDraft) error {
-	if _, err := tx.Exec(`DELETE FROM predictions WHERE entry_id = ? AND user_id = ? AND status = 'draft'`,
+	if _, err := tx.Exec(`DELETE FROM predictions WHERE entry_id = ? AND user_id = ? AND status = 'draft' AND edited = 0`,
 		j.entry.ID, j.uid); err != nil {
 		return err
 	}
