@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type Category, type EntrySummary } from "../api";
+import { PredictionsDue } from "../components/PredictionsDue";
 import { CategoryPicker, KindBadge, shortDate, StepBoxes, stepFlags } from "../components/bits";
 
 const COLS = "minmax(0, 3fr) 110px 180px 70px";
@@ -61,6 +62,8 @@ export function Library() {
           + 새 글
         </Link>
       </div>
+
+      <PredictionsDue />
 
       {categories.length > 0 && (
         <div className="rise" style={{ marginTop: 28, animationDelay: ".05s" }}>

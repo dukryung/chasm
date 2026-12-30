@@ -132,7 +132,7 @@ type pastEntry struct {
 	Reflection string
 }
 
-func promptB(m material, intent, purpose, reflection, aSummary string, past []pastEntry) string {
+func promptB(m material, intent, purpose, reflection, aSummary string, past []pastEntry, today string) string {
 	var b strings.Builder
 	b.WriteString(sourceBlock(m))
 	b.WriteString(tagged("my_purpose", purpose))
@@ -186,6 +186,17 @@ func promptB(m material, intent, purpose, reflection, aSummary string, past []pa
     how 는 언제·어떻게·얼마나(시간이나 횟수) 하는지 구체적으로(예: "②을 쓰기 전에 2분 타이머를 켜고, 결론 한 줄과
     그 결론을 깨뜨릴 반례 하나를 먼저 적는다. 반례를 못 찾으면 결론의 범위를 줄인다"). pattern 은 겨냥하는 사고
     패턴 key(없으면 빈 문자열). findings 의 fix 와 겹치지 않게, 글 하나를 넘어 습관이 되는 연습으로 고른다.
+12. predictions: ② 에 든 앞날에 대한 예측(prediction), 확인되지 않은 사실에 대한 추측(guess), 결론이 기대는 가정
+    (assumption) 가운데 나중에 맞았는지 확인할 가치가 있는 것(최대 5개, 없으면 빈 배열). 사용자가 나중에 채점하게
+    하려는 것이다. 각각:
+    - my_quote: 그 예측이 쓰인 ② 의 구절을 그대로.
+    - statement: 나중에 맞았는지 틀렸는지 다툼 없이 가릴 수 있게 바꾼 한 문장(무엇이, 얼마나, 언제까지). 사용자의
+      뜻을 바꾸지 말고, "모두·끝없이·결국" 같은 말은 확인할 수 있는 범위와 기한으로 옮긴다.
+    - criteria: 무엇을 보면 맞았다고 하는지(어떤 자료·숫자·사건). 한두 문장.
+    - due_date: 확인할 날짜 YYYY-MM-DD. 오늘은 ` + today + ` 이고, 그보다 뒤여야 한다. 원문이나 ② 에 기한이 없으면
+      확인할 수 있는 가장 이른 때(다음 실적 발표, 연말 등)로 정한다.
+    - checkable: 사용자의 문장 그대로도 채점할 수 있으면 true, 고쳐야만 채점할 수 있으면 false.
+    - note: checkable 이 false 면 왜 그대로는 채점할 수 없는지와 무엇을 정해야 하는지 한 문장. true 면 빈 문자열.
 `)
 	return b.String()
 }

@@ -97,6 +97,20 @@ type ResultB struct {
 	Weaknesses  []Point    `json:"weaknesses"`
 	Strengths   []Point    `json:"strengths"`
 	Practices   []Practice `json:"practices"`
+	// Predictions, guesses and assumptions in ② made checkable; saved as drafts for the user to
+	// confirm (older answers have none).
+	Predictions []PredictionDraft `json:"predictions"`
+}
+
+// PredictionDraft is one forecast or guess in ②, rewritten so it can be scored later.
+type PredictionDraft struct {
+	Kind      string `json:"kind"` // prediction | guess | assumption
+	MyQuote   string `json:"my_quote"`
+	Statement string `json:"statement"` // checkable: who/what, how much, by when
+	Criteria  string `json:"criteria"`  // what to look at to call it right or wrong
+	DueDate   string `json:"due_date"`  // YYYY-MM-DD, after today; "" if none fits
+	Checkable bool   `json:"checkable"` // false: the user's sentence as written cannot be scored
+	Note      string `json:"note"`      // how to make it checkable, or "" when it already is
 }
 
 // FlowStep is one link in the chain of thoughts that ran unnoticed, in the order they ran.
@@ -216,6 +230,10 @@ func schemaB(patterns []string) json.RawMessage {
 		"practices": arr(obj(map[string]any{
 			"title": str, "how": str, "pattern": enum(append([]string{""}, patterns...)...),
 		}), 3),
+		"predictions": arr(obj(map[string]any{
+			"kind": enum("prediction", "guess", "assumption"), "my_quote": str, "statement": str,
+			"criteria": str, "due_date": str, "checkable": map[string]any{"type": "boolean"}, "note": str,
+		}), 5),
 	}))
 }
 

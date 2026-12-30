@@ -1,5 +1,10 @@
 package feedback
 
+import (
+	"strings"
+	"time"
+)
+
 // Quote checks. The model is told to copy quotes verbatim; the server keeps only what it can
 // find, so a feedback never pins on the user a sentence they did not write.
 
@@ -103,8 +108,26 @@ func checkA(a *ResultA, texts map[string]string, src sourceText) int {
 	return dropped + n
 }
 
-func checkB(b *ResultB, texts map[string]string, src sourceText, past []pastEntry) int {
+func checkB(b *ResultB, texts map[string]string, src sourceText, past []pastEntry, today string) int {
 	dropped := 0
+	preds := []PredictionDraft{}
+	for _, p := range b.Predictions {
+		if !quoted(texts["reflection"], p.MyQuote) || strings.TrimSpace(p.Statement) == "" {
+			dropped++
+			continue
+		}
+		// A date that does not parse or is not after today is left for the user to set.
+		if d, err := time.Parse("2006-01-02", p.DueDate); err != nil || d.Format("2006-01-02") <= today {
+			p.DueDate = ""
+		}
+		switch p.Kind {
+		case "prediction", "guess", "assumption":
+		default:
+			p.Kind = "prediction"
+		}
+		preds = append(preds, p)
+	}
+	b.Predictions = preds
 	claims := []Claim{}
 	for _, c := range b.Claims {
 		if !quoted(texts["reflection"], c.MyQuote) {
