@@ -177,7 +177,8 @@ func (s *Service) then(ctx context.Context, uid, entryID int64) (*Then, error) {
 	var texts, finished string
 	err := s.DB.QueryRowContext(ctx, `SELECT f.id, f.texts_json, COALESCE(f.finished_at, f.created_at)
 		FROM feedbacks f JOIN entries e ON e.id = f.entry_id
-		WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = 'B' AND f.status = 'done' ORDER BY f.id LIMIT 1`,
+		WHERE f.entry_id = ? AND e.user_id = ? AND f.stage = 'B' AND f.status = 'done' AND f.texts_json IS NOT NULL
+		ORDER BY f.id LIMIT 1`,
 		entryID, uid).Scan(&id, &texts, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -228,6 +229,14 @@ func (s *Service) SetDue(ctx context.Context, uid, entryID int64, due *string) e
 		if err != nil || d.Format(dateFormat) <= s.today() {
 			return ErrInvalid
 		}
+	}
+	if then, err := s.then(ctx, uid, entryID); err != nil {
+		return err
+	} else if then == nil {
+		if _, err := s.entryDue(ctx, uid, entryID); err != nil {
+			return err
+		}
+		return rule("피드백을 받은 글만 복기 날짜를 정할 수 있어요")
 	}
 	v := ""
 	if due != nil {

@@ -4,10 +4,11 @@
 -- NULL 은 아직 잡지 않음: 피드백이 끝나면 그때만 90일 뒤로 잡는다.
 ALTER TABLE entries ADD COLUMN retro_due TEXT;
 
--- 이미 피드백을 받은 글은 첫 피드백을 받은 날로부터 90일 뒤.
+-- 이미 피드백을 받은 글은 첫 피드백(①② 가 실린 것)을 받은 날(지역 날짜)로부터 90일 뒤.
 UPDATE entries SET retro_due = (
-  SELECT date(MIN(f.finished_at), '+90 days') FROM feedbacks f
-  WHERE f.entry_id = entries.id AND f.stage = 'B' AND f.status = 'done'
+  SELECT date(COALESCE(f.finished_at, f.created_at), 'localtime', '+90 days') FROM feedbacks f
+  WHERE f.entry_id = entries.id AND f.stage = 'B' AND f.status = 'done' AND f.texts_json IS NOT NULL
+  ORDER BY f.id LIMIT 1
 ) WHERE status = 'b_done';
 
 CREATE TABLE retrospectives (

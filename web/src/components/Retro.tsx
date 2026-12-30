@@ -284,10 +284,13 @@ function RetroCard({ r, onChange }: { r: RetroItem; onChange: (r: RetroItem) => 
   const [asking, setAsking] = useState(false);
   const saved = useRef(r.body);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true));
+  const latest = useRef(body);
+  latest.current = body;
 
+  /** Saves text; resolves false when it could not (the error is shown). */
   const save = useCallback(
-    (text: string) => {
+    (text: string): Promise<boolean> => {
       if (text === saved.current) return saving.current;
       setState("saving");
       saving.current = api
@@ -296,10 +299,12 @@ function RetroCard({ r, onChange }: { r: RetroItem; onChange: (r: RetroItem) => 
           saved.current = text;
           setState("saved");
           onChange(nr);
+          return true;
         })
         .catch((e) => {
           setState("failed");
           setError(errText(e));
+          return false;
         });
       return saving.current;
     },
@@ -312,6 +317,25 @@ function RetroCard({ r, onChange }: { r: RetroItem; onChange: (r: RetroItem) => 
     return () => clearTimeout(timer.current);
   }, [body, save]);
 
+  // Leaving the page or closing the tab within the save delay still keeps the last words.
+  useEffect(() => {
+    const flush = () => {
+      if (latest.current === saved.current) return;
+      const text = latest.current;
+      const keepalive = new TextEncoder().encode(JSON.stringify({ body: text })).length < 60_000;
+      api.updateRetro(r.id, text, keepalive).then(
+        () => (saved.current = text),
+        () => {},
+      );
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      clearTimeout(timer.current);
+      flush();
+    };
+  }, [r.id]);
+
   const created = localDate(r.created_at);
   const after = r.then.date ? daysBetween(r.then.date, created) : 0;
   const ask = async () => {
@@ -320,7 +344,7 @@ function RetroCard({ r, onChange }: { r: RetroItem; onChange: (r: RetroItem) => 
     setError("");
     try {
       clearTimeout(timer.current);
-      await save(body);
+      if (!(await save(body))) return;
       await api.retroFeedback(r.id);
       onChange({ ...r, body, fb_status: "running", fb_error: "" });
     } catch (e) {

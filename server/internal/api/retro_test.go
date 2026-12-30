@@ -194,3 +194,20 @@ func TestRetrosAreTheUsers(t *testing.T) {
 		t.Errorf("other user's due entries listed: %v", dues)
 	}
 }
+
+// A feedback made before ①② were kept with it (texts_json NULL) is not what a look-back is held
+// against: the entry is not ready rather than broken, and its date cannot be set.
+func TestRetroOfAnOldFeedback(t *testing.T) {
+	a := newApp(t)
+	id := a.textEntry()
+	if _, err := a.store.DB.Exec(`INSERT INTO feedbacks(entry_id, stage, model, effort, request_json, response_json, status)
+		VALUES (?, 'B', 'm', 'e', '{}', '{}', 'done')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if st := a.retroState(id); st.Ready {
+		t.Fatalf("old feedback made it ready: %+v", st)
+	}
+	if code := a.do("PUT", fmt.Sprintf("/api/entries/%d/retro/due", id), map[string]any{"due": "2099-01-01"}, nil); code != 409 {
+		t.Fatalf("due without a feedback: %d", code)
+	}
+}

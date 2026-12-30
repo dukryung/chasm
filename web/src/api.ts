@@ -366,7 +366,9 @@ export const api = {
     request<{ ok: true }>("PUT", `/api/entries/${entryId}/retro/due`, { due }),
   createRetro: (entryId: number, body: string) =>
     request<Retro>("POST", `/api/entries/${entryId}/retros`, { body }),
-  updateRetro: (id: number, body: string) => request<Retro>("PATCH", `/api/retros/${id}`, { body }),
+  /** keepalive: the request survives the tab closing (body must be under ~64KB). */
+  updateRetro: (id: number, body: string, keepalive = false) =>
+    request<Retro>("PATCH", `/api/retros/${id}`, { body }, keepalive),
   retroFeedback: (id: number) => request<{ ok: true }>("POST", `/api/retros/${id}/feedback`, {}),
   dueRetros: () => request<RetroDue[]>("GET", "/api/retros/due"),
   reviewPrediction: (id: number) =>

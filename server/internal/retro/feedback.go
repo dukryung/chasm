@@ -307,16 +307,18 @@ func (s *Service) RequestFeedback(ctx context.Context, uid, id int64) error {
 	if s.closed {
 		return ErrClosed
 	}
-	// The version marks this request: a slower, older run can no longer write its answer.
-	res, err := s.DB.ExecContext(ctx, `UPDATE retrospectives SET fb_status = 'running', fb_error = '', fb_body = ?,
-		fb_version = fb_version + 1 WHERE id = ? AND user_id = ? AND fb_status <> 'running'`, r.Body, id, uid)
+	// The version marks this request: a slower, older run can no longer write its answer. It is read
+	// from the same statement, and the body is kept only if it is still the one in the prompt.
+	var version int64
+	err = s.DB.QueryRowContext(ctx, `UPDATE retrospectives SET fb_status = 'running', fb_error = '', fb_body = ?,
+		fb_version = fb_version + 1 WHERE id = ? AND user_id = ? AND fb_status <> 'running' AND body = ?
+		RETURNING fb_version`, r.Body, id, uid, r.Body).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrRunning
+	}
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrRunning
-	}
-	version := r.fbVersion + 1
 	req := ai.Request{System: system, Prompt: prompt(m), Schema: schema}
 	s.wg.Add(1)
 	go func() {

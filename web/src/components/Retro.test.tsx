@@ -130,3 +130,29 @@ test("dates", () => {
   expect(addDays("2026-12-30", 365)).toBe("2027-12-30");
   expect(daysBetween("2026-09-30", "2026-12-30")).toBe(91);
 });
+
+test("leaving the page before the save delay still saves the last words", async () => {
+  const fetch = mockFetch({
+    "GET /api/entries/7/retro": { status: 200, body: { ...base, items: [item] } },
+    "PATCH /api/retros/3": { status: 200, body: { ...item, body: "마지막" } },
+  });
+  const { unmount } = show(<Retro entryId={7} version="1" />);
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("지금의 생각"), "마지막");
+  unmount();
+  const patch = fetch.mock.calls.filter(([p]) => p === "/api/retros/3").at(-1)!;
+  expect(JSON.parse(String(patch[1]?.body))).toEqual({ body: "마지막" });
+});
+
+test("a look-back that could not be saved is not sent for feedback", async () => {
+  const fetch = mockFetch({
+    "GET /api/entries/7/retro": { status: 200, body: { ...base, items: [item] } },
+    "PATCH /api/retros/3": { status: 500, body: { error: "저장 실패" } },
+  });
+  show(<Retro entryId={7} version="1" />);
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("지금의 생각"), "새 생각");
+  await user.click(screen.getByRole("button", { name: "복기 피드백 받기" }));
+  expect(await screen.findByText("저장하지 못했어요")).toBeInTheDocument();
+  expect(fetch.mock.calls.some(([p]) => p === "/api/retros/3/feedback")).toBe(false);
+});
